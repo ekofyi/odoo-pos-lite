@@ -7,12 +7,103 @@
   if (!/(?:^|\/)pos\/(?:ui|web)\/?$/.test(location.pathname) || globalThis.__POS_LITE__) return;
   let schema = globalThis.__POS_LITE_SCHEMA__;
   const loyaltySchema = globalThis.__POS_LITE_LOYALTY_SCHEMA__;
-  const state = globalThis.__POS_LITE__ = {version:'0.3.3',stage:'installing',requests:[],productLimit:200,pageSize:60};
+  const state = globalThis.__POS_LITE__ = {version:'0.5.2',stage:'installing',requests:[],productLimit:200,pageSize:60};
   const bootstrapModels = ['pos.session','pos.config','pos.order','pos.order.line','pos.pack.operation.lot','pos.payment','pos.payment.method','pos.printer','pos.bill','res.company','account.tax','account.tax.group','res.users','hr.employee','decimal.precision','uom.uom','uom.category','res.country','res.country.state','res.lang','stock.picking.type','res.currency','pos.note','ir.ui.view','ir.module.module','account.cash.rounding','account.fiscal.position','account.fiscal.position.tax'];
   const referenceModels = ['pos.category','product.category'];
   const MAX_REFS = 5000, MAX_OPERATION_RECORDS = 1500;
   const patched = new Set();
-  let service, store, rpcContext={}, catalogCategoryIds;
+  let service, store, rpcContext={}, catalogCategoryIds, catalogCache;
+  let currentContext=()=>rpcContext, database;
+  let diskCatalog, catalogContext, Domain, lastInteraction=0, syncStopped=false,catalogBlocked=false;
+  const countCache=new Map();
+  let refreshCatalogView;
+  const localReady=()=>!catalogBlocked&&diskCatalog?.ready()&&catalogContext===canonical(currentContext());
+  function localContext(options={}){
+    const known={...currentContext(),...rpcContext,bin_size:true,display_default_code:false,active_test:false};
+    return Object.entries(options).every(([key,value])=>key==='active_test'||canonical(value)===canonical(known[key]));
+  }
+  function localDomain(model,domain){
+    const stored=new Set([...fields(model),'id',...(model==='product.product'?['sale_ok','company_id']:[]),...(model==='product.pricelist.item'?['applied_on']:[])]);
+    return Array.isArray(domain)&&domain.every(token=>{
+      if(!Array.isArray(token))return ['&','|','!'].includes(token);
+      const [field,operator,value]=token;
+      if(typeof field!=='string'||!stored.has(field)||!['=','!=','>','<','>=','<=','in','not in','ilike'].includes(operator))return false;
+      if(['many2many','one2many'].includes(schema[model]?.relations?.[field]?.type)&&!['in','not in'].includes(operator))return false;
+      return operator!=='ilike'||!String(value).includes('_');
+    });
+  }
+  async function localRead(...args){
+    try{return await readLocal(...args);}catch(error){state.catalog={...state.catalog,stage:'error',error:String(error)};return null;}
+  }
+  async function readLocal(model,domain,limit,offset=0,order='id asc',requested=fields(model)){
+    if(!localReady()||!diskCatalog.hasModel(model))return null;
+    const stored=new Set([...fields(model),'id',...(model==='product.product'?['sale_ok','company_id']:[]),...(model==='product.pricelist.item'?['applied_on']:[])]);
+    if(requested.some(field=>!stored.has(field)))return null;
+    if(!localDomain(model,domain))return null;
+    if(order==='id asc'||order==='id desc'){
+      const rows=await diskCatalog.scan(model,domain,{limit,offset,order});
+      const ids=domain.length===1&&domain[0]?.[0]==='id'&&domain[0][1]==='in'?domain[0][2]:null;
+      if(ids&&rows.length<Math.min(ids.length,limit))return null;
+      return rows;
+    }
+    if(model==='product.pricelist.item'&&order==='applied_on, min_quantity desc, categ_id desc, id desc'){
+      const rows=await diskCatalog.scan(model,domain,{limit:MAX_REFS+1});
+      if(rows.length>MAX_REFS)return null;
+      rows.sort((a,b)=>String(a.applied_on).localeCompare(String(b.applied_on))||b.min_quantity-a.min_quantity||(b.categ_id||0)-(a.categ_id||0)||b.id-a.id);
+      return rows.slice(offset,offset+limit);
+    }
+    return null;
+  }
+  async function startCatalog(response,config){
+    const uid=currentContext().uid;
+    if(!uid||!database||!Domain||!globalThis.__POS_LITE_CATALOG__||!globalThis.__POS_LITE_CATALOG_SYNC__)return;
+    catalogContext=canonical(currentContext());
+    const domain=productDomain(config);
+    const initial=Object.fromEntries(Object.entries(response).map(([model,meta])=>[model,meta.data]));
+    // Retain the compatible stored catalog identity across adapter updates.
+    const scope=canonical({version:'0.5.0',database,uid,company:config.company_id,config:config.id,domain,context:currentContext(),schema,taxes:initial['account.tax'],programs:initial['loyalty.program'],rewards:initial['loyalty.reward'],rules:initial['loyalty.rule'],pricelists:initial['product.pricelist']});
+    try{
+      diskCatalog=await globalThis.__POS_LITE_CATALOG__.open({scope,prepare:filter=>{const domain=new Domain(filter);return row=>domain.contains(row);}});
+      if(!diskCatalog)throw Error('IndexedDB tidak tersedia');
+      state.catalog={stage:'syncing',products:diskCatalog.info()?.counts?.['product.product']||0};
+      const guard={models:['pos.config','account.tax','uom.uom','product.category','pos.category',...(state.loyalty?['loyalty.program','loyalty.rule','loyalty.reward']:[])]};
+      const refresh=async()=>{
+        if(syncStopped||catalogBlocked||catalogContext!==canonical(currentContext()))return;
+        try{
+          const sync=async()=>{
+            if(syncStopped||catalogContext!==canonical(currentContext()))return;
+            await diskCatalog.reload();
+            await globalThis.__POS_LITE_CATALOG_SYNC__.refresh({catalog:diskCatalog,orm:service.orm,domain,fields,initial,context:rpcContext,guard,pricelistIds:initial['product.pricelist'].map(row=>row.id),normalize:rows=>{
+              for(const row of rows){if(row.attribute_line_ids?.length||row.product_template_variant_value_ids?.length)throw Error('Katalog lokal belum mendukung varian yang dapat dikonfigurasi');row.image_128=Boolean(row.image_128);}
+            },active:()=>!syncStopped&&catalogContext===canonical(currentContext()),idle:()=>Date.now()-lastInteraction<400,onProgress:value=>{state.catalog=value;if(value.stage==='reload')catalogBlocked=true;}});
+            countCache.clear();priceFresh.clear();refreshCatalogView?.();
+          };
+          if(globalThis.navigator?.locks){
+            state.catalog={...state.catalog,stage:'waiting'};
+            await globalThis.navigator.locks.request('odoo-pos-lite-catalog-sync',sync);
+          }
+          else throw Error('Browser tidak mendukung koordinasi sinkronisasi');
+        }catch(error){state.catalog={...state.catalog,stage:catalogBlocked?'reload':'error',error:String(error)};}
+        // One refresh per page load. Reload POS to fetch the next snapshot.
+      };
+      globalThis.addEventListener?.('pagehide',()=>{syncStopped=true;diskCatalog.close?.();},{once:true});
+      setTimeout(refresh,1000);
+    }catch(error){state.catalog={stage:'error',error:String(error)};}
+  }
+  const PRICE_TTL=30000;
+  const priceFresh=new Map();
+  const productFresh=new Map();
+  const productKey=id=>canonical([id,currentContext()]);
+  function markProducts(rows,time=Date.now()){
+    for(const row of rows)productFresh.set(productKey(row.id),time);
+    while(productFresh.size>2000)productFresh.delete(productFresh.keys().next().value);
+  }
+  const priceKey=(product,ids)=>canonical([product.id,product.raw?.write_date,ids,currentContext(),localReady()?diskCatalog.info().generation:null]);
+  function markPrices(products,ids,rules,time=Date.now()){
+    const ruleIds=(rules||[]).map(rule=>rule.id);
+    for(const product of products)priceFresh.set(priceKey(product,ids),{time,ruleIds});
+    while(priceFresh.size>2000)priceFresh.delete(priceFresh.keys().next().value);
+  }
   let work=Promise.resolve();
   const serial=fn=>{const result=work.then(fn);work=result.catch(()=>{});return result;};
   const visibleIds=new Set();
@@ -26,9 +117,9 @@
   }
   async function readPage(orm,model,domain,limit=state.pageSize,offset=0,order='id asc') {
     const started=performance.now();
-    const result=await orm.silent.searchRead(model,domain,fields(model),{limit,offset,order,load:false,context:{...rpcContext,bin_size:true,display_default_code:false,active_test:model==='product.product'?false:true}});
+    const result=await localRead(model,domain,limit,offset,order)??await orm.silent.searchRead(model,domain,fields(model),{limit,offset,order,load:false,context:{...rpcContext,bin_size:true,display_default_code:false,active_test:model==='product.product'?false:true}});
     if(result.length>limit) fail('Server returned an unbounded page for '+model);
-    if(model==='product.product')normalizeProducts(result);
+    if(model==='product.product'){normalizeProducts(result);markProducts(result);}
     state.requests.push({model,rows:result.length,ms:Math.round(performance.now()-started)});
     if(state.requests.length>100)state.requests.shift();
     return result;
@@ -190,7 +281,16 @@
     for(const[m,rows]of Object.entries(dependencies))for(const row of rows)if(!seen.get(m)?.has(row.id)){response[m].data.push(row);seen.get(m).add(row.id);}
     const prices=await loadPrices(response['product.product'].data,response['product.pricelist'].data.map(r=>r.id),this.orm,(m,id)=>seen.get(m)?.has(id));
     for(const[m,rows]of Object.entries(prices))for(const row of rows)if(!response[m].data.some(r=>r.id===row.id))response[m].data.push(row);
+    markPrices(response['product.product'].data.map(raw=>({id:raw.id,raw})),response['product.pricelist'].data.map(r=>r.id),prices['product.pricelist.item']);
+    if(globalThis.__POS_LITE_CACHE__){
+      const uid=response['res.users'].data[0]?.id;
+      // Origin isolates databases physically. Identity/session, company, config,
+      // contract and business references isolate snapshots within that origin.
+      if(uid&&database)catalogCache=await globalThis.__POS_LITE_CACHE__.create({scope:canonical({version:state.version,database,uid,session:session.id,company:config.company_id,config,schema,taxes:response['account.tax'].data,programs:response['loyalty.program']?.data,rewards:response['loyalty.reward']?.data,context:currentContext()})});
+    }
     state.stage='models';state.initialProducts=response['product.product'].data.length;
+    // Opening storage and background synchronization must not delay startup.
+    void startCatalog(response,config);
     return response;
   }
   function detachRewardProducts(products,rewards,productFields) {
@@ -233,6 +333,8 @@
     }
     const evicted=all.filter(product=>!protectedIds.has(product.id)).slice(0,Math.max(0,all.length-cacheLimit));
     if(service.models['loyalty.reward'])detachRewardProducts(evicted,service.models['loyalty.reward'].getAll(),products.modelFields);
+    const evictedIds=new Set(evicted.map(product=>product.id));
+    for(const key of priceFresh.keys())if(evictedIds.has(JSON.parse(key)[0]))priceFresh.delete(key);
     let remaining=all.length;
     for(const product of evicted){
       const id=product.id;
@@ -282,6 +384,10 @@
     }
     if(name==='@point_of_sale/app/models/data_service'){
       const proto=exports.PosData.prototype;
+      const user=require('@web/core/user').user;
+      Domain=require('@web/core/domain').Domain;
+      if(user)currentContext=()=>user.context;
+      database=require('@web/session').session?.db;
       proto.loadInitialData=bootstrap;
       // Catalog reads use local status only: avoid toggling the navbar loading
       // indicator and use silent RPCs for background catalog requests.
@@ -290,11 +396,47 @@
         if(params.type!=='search_read'||params.model!=='product.product')return execute.call(this,params);
         const options=params.options||{};
         const limit=Math.min(options.limit||state.pageSize,100);
-        const rows=await this.orm.silent.searchRead(params.model,params.args,params.fields?.length?params.fields:fields(params.model),{...options,limit,load:false,context:{...rpcContext,bin_size:true,display_default_code:false,...options.context}});
+        const queryFields=[...new Set([...fields(params.model),...(params.fields||[])])];
+        const queryOptions={...options,limit,load:false,context:{...rpcContext,bin_size:true,display_default_code:false,...options.context}};
+        const key=canonical(['query',params.args,queryFields,queryOptions,currentContext(),localReady()?diskCatalog.info().generation:null]);
+        const cached=await catalogCache?.get(key);
+        lastInteraction=Date.now();
+        const activeDomain=options.context?.active_test===false?params.args:[...params.args,['active','=',true]];
+        const local=localContext(options.context)?await localRead(params.model,activeDomain,limit,options.offset||0,options.order||'id asc',queryFields):null;
+        const rows=local??cached?.data??await this.orm.silent.searchRead(params.model,params.args,queryFields,queryOptions);
         if(rows.length>limit)fail('Catalog page exceeded its requested limit.');
         normalizeProducts(rows);
+        const time=cached?.time??Date.now();markProducts(rows,time);
+        if(!cached)await catalogCache?.put(key,{data:rows,time});
         const data=await this.missingRecursive({[params.model]:rows});
         return this.models.loadData(data)[params.model]||[];
+      };
+      const callRelated=proto.callRelated;
+      const catalogModels=new Set(['product.product','product.packaging','product.category','pos.category','product.tag','product.attribute','product.template.attribute.line','product.template.attribute.value','product.combo','product.combo.item','product.pricelist','product.pricelist.item','uom.uom','uom.category','account.tax','account.tax.group']);
+      proto.callRelated=async function(model,method,args=[],...rest){
+        if(model!=='pos.session'||method!=='find_product_by_barcode')return callRelated.call(this,model,method,args,...rest);
+        lastInteraction=Date.now();
+        if(localReady()&&localContext(rest[0]?.context)){
+          const local=await diskCatalog.barcode(args[1]).catch(()=>null);
+          if(local){normalizeProducts(local['product.product']);markProducts(local['product.product']);return this.models.loadData(await this.missingRecursive(local),[],true);}
+        }
+        if(!catalogCache)return callRelated.call(this,model,method,args,...rest);
+        const key=canonical(['barcode',args,rest,currentContext(),localReady()?diskCatalog.info().generation:null]);
+        const cached=await catalogCache.get(key);
+        if(cached){
+          normalizeProducts(cached.data['product.product']||[]);markProducts(cached.data['product.product']||[],cached.time);
+          const resolved=await this.missingRecursive(cached.data);
+          return this.models.loadData(resolved,[],true);
+        }
+        const result=await callRelated.call(this,model,method,args,...rest);
+        markProducts((result?.['product.product']||[]).map(row=>row.raw));
+        // Cache only the server-authorized barcode result and catalog models.
+        // Raw records are cloned by the cache before Odoo can mutate them.
+        if(result?.['product.product']?.length&&Object.keys(result).every(name=>catalogModels.has(name))){
+          const raw=Object.fromEntries(Object.entries(result).map(([name,rows])=>[name,rows.map(row=>row.raw)]));
+          await catalogCache.put(key,{data:raw,time:Date.now()});
+        }
+        return result;
       };
       proto.missingRecursive=async function(data){return resolve(data,(m,id)=>Boolean(this.models[m]?.get(id)),this.orm);};
       state.stage='hooked';
@@ -305,19 +447,58 @@
       proto.processServerData=async function(...args){store=this;await original.apply(this,args);state.stage='ready';state.productsInMemory=this.models['product.product'].getAll().length;};
       const originalAdd=proto.addLineToOrder;
       proto.addLineToOrder=async function(vals,...args){
-        const product=typeof vals.product_id==='number'?this.models['product.product'].get(vals.product_id):vals.product_id;
+        let product=typeof vals.product_id==='number'?this.models['product.product'].get(vals.product_id):vals.product_id;
+        if(product&&localReady()){
+          const rows=await localRead('product.product',idsDomain([product.id]),1);
+          if(rows?.length){
+            normalizeProducts(rows);
+            product=this.models.loadData(await this.data.missingRecursive({'product.product':rows}))['product.product'][0];
+            vals={...vals,product_id:product};
+          }
+        }
         if(product)await this._loadMissingPricelistItems([product]);
         return originalAdd.call(this,vals,...args);
       };
+      const computePrices=proto.computeProductPricelistCache;
+      proto.computeProductPricelistCache=function(){
+        const products=this.models['product.product'].getAll();
+        // Native Odoo merges new rules into this cache. Rebuild it so removed,
+        // expired and reordered rules cannot continue determining the price.
+        for(const product of products)product.cachedPricelistRules={};
+        const model=this.models['product.pricelist.item'],getAll=model.getAll;
+        const applied=row=>row.applied_on||(row.product_id?'0_product_variant':row.product_tmpl_id?'1_product':row.categ_id?'2_product_category':'3_global');
+        model.getAll=function(){return getAll.call(this).sort((a,b)=>String(applied(a.raw)).localeCompare(String(applied(b.raw)))||(b.raw.min_quantity||0)-(a.raw.min_quantity||0)||(b.raw.categ_id||0)-(a.raw.categ_id||0)||b.id-a.id);};
+        try{return computePrices.call(this);}finally{model.getAll=getAll;}
+      };
       const priceLoads=new Map();
       proto._loadMissingPricelistItems=async function(products){
-        const valid=products.filter(p=>typeof p.id==='number');if(!valid.length)return;
+        const ids=this.models['product.pricelist'].getAll().map(p=>p.id);
+        const valid=products.filter(p=>{
+          if(typeof p.id!=='number')return false;
+          const fresh=priceFresh.get(priceKey(p,ids));
+          return !fresh||Date.now()-fresh.time>=PRICE_TTL||fresh.ruleIds.some(id=>!this.models['product.pricelist.item'].get(id));
+        });if(!valid.length)return;
         const raw=valid.map(p=>p.raw);
-        const key=valid.map(p=>p.id).sort((a,b)=>a-b).join(',');
+        const key=canonical(valid.map(product=>priceKey(product,ids)).sort());
         if(priceLoads.has(key))return priceLoads.get(key);
         const pending=(async()=>{
-        const dependencies=await loadPrices(raw,this.models['product.pricelist'].getAll().map(p=>p.id),this.data.orm,(m,id)=>Boolean(this.models[m]?.get(id)));
+        const cacheKey=canonical(['prices',valid.map(product=>priceKey(product,ids)).sort(),localReady()?diskCatalog.info().generation:null]);
+        const cached=await catalogCache?.get(cacheKey);
+        const has=(m,id)=>Boolean(this.models[m]?.get(id));
+        const dependencies=cached?await resolve(cached.data,has,this.data.orm):await loadPrices(raw,ids,this.data.orm,has);
+        const time=cached?.time??Date.now();
+        if(!cached)await catalogCache?.put(cacheKey,{data:dependencies,time});
+        // Refresh replaces the relevant rule set, including deleted rules.
+        const nextIds=new Set((dependencies['product.pricelist.item']||[]).map(rule=>rule.id));
+        const productIds=new Set(raw.map(product=>product.id)),templates=new Set(raw.map(product=>product.product_tmpl_id));
+        for(const rule of this.models['product.pricelist.item'].getAll()){
+          const row=rule.raw;
+          if(ids.includes(row.pricelist_id)&&(!row.product_id||productIds.has(row.product_id))&&(!row.product_tmpl_id||templates.has(row.product_tmpl_id))&&!nextIds.has(row.id)){
+            const id=rule.id;this.models['product.pricelist.item'].delete(rule,{silent:true});delete rule.baseData[id];
+          }
+        }
         this.models.loadData(dependencies);this.computeProductPricelistCache();
+        markPrices(valid,ids,dependencies['product.pricelist.item'],time);
         })();
         priceLoads.set(key,pending);
         try{return await pending;}finally{priceLoads.delete(key);}
@@ -327,7 +508,13 @@
       const proto=exports.ProductScreen.prototype;
       const barcode=proto._getProductByBarcode;
       proto._getProductByBarcode=async function(...args){
-        const product=await barcode.apply(this,args);
+        const code=args[0];
+        const local=this.pos.models['product.product'].getBy('barcode',code.base_code)||this.pos.models['product.packaging'].getBy('barcode',code.base_code)?.product_id;
+        let product;
+        if(localReady()||local&&Date.now()-(productFresh.get(productKey(local.id))||0)>=PRICE_TTL){
+          const result=await this.pos.data.callRelated('pos.session','find_product_by_barcode',[odoo.pos_session_id,code.base_code,this.pos.config.id]);
+          await this.pos.processProductAttributes();product=result?.['product.product']?.[0];
+        }else product=await barcode.apply(this,args);
         if(product){
           normalizeProducts([product.raw]);
           recentBarcodeIds.clear();recentBarcodeIds.add(product.id);
@@ -357,12 +544,24 @@
           if(hidden.length)domain.push(['id','not in',hidden]);
           if(word)domain.push('|','|',['name','ilike',word],['default_code','ilike',word],['barcode','ilike',word]);
           if(category?.id)domain.push(['pos_categ_ids','in',[category.id,...category.getAllChildren().map(c=>c.id)]]);
-          const key=JSON.stringify(domain),now=Date.now();
+          const key=canonical([domain,currentContext(),localReady()?diskCatalog.info().generation:null]),now=Date.now();
           let total=this.liteCount?.key===key&&now-this.liteCount.time<30000?this.liteCount.total:null;
           const count=async()=>{
+            if(localReady()&&localDomain('product.product',domain)){
+              try{
+              const localKey=canonical([domain,currentContext(),diskCatalog.info().generation]);
+              let total=countCache.get(localKey);
+              if(total===undefined){total=await diskCatalog.scan('product.product',domain,{count:true});countCache.set(localKey,total);while(countCache.size>32)countCache.delete(countCache.keys().next().value);}
+              this.liteCount={key,time:Date.now(),total};return total;
+              }catch(error){state.catalog={...state.catalog,stage:'error',error:String(error)};}
+            }
+            const cacheKey=canonical(['count',domain,currentContext()]);
+            const cached=await catalogCache?.get(cacheKey);
+            if(cached){this.liteCount={key,time:cached.time,total:cached.total};return cached.total;}
             const value=await this.pos.data.orm.silent.call('product.product','search_count',[domain],{context:rpcContext});
             if(!Number.isSafeInteger(value)||value<0)fail('Invalid product count.');
-            this.liteCount={key,time:Date.now(),total:value};return value;
+            this.liteCount={key,time:Date.now(),total:value};
+            await catalogCache?.put(cacheKey,{time:this.liteCount.time,total:value});return value;
           };
           if(total===null)total=await count();
           if(generation!==this.liteGeneration)return [];
@@ -409,22 +608,28 @@
           timer=setTimeout(()=>this.loadProductFromDB().catch(()=>{}),350);
           return()=>clearTimeout(timer);
         },()=>[this.pos.searchProductWord,this.pos.selectedCategory?.id]);
-        let toolbar;
+        let toolbar,statusTimer,readyShownAt;
+        const refreshView=()=>this.loadProductFromDB(this.litePage.page).catch(()=>{});
         owl.onMounted(()=>{
+          refreshCatalogView=refreshView;
           toolbar=pagination.toolbar(target=>{if(!this.litePage.busy)this.loadProductFromDB(target).catch(()=>{});});
-          const list=document.querySelector('.product-list');
-          if(list)list.insertAdjacentElement('afterend',toolbar.root);
+          const pane=document.querySelector('.product-screen .rightpane > .position-relative');
+          if(pane){pane.append(toolbar.root);pane.classList.add('pos-lite-paged');}
+          else document.querySelector('.product-list')?.insertAdjacentElement('afterend',toolbar.root);
           toolbar.update(this.litePage,state.pageSize);
+          const syncStatus=document.createElement('span');syncStatus.className='pl-sync';syncStatus.setAttribute('role','status');toolbar.root.append(syncStatus);
+          const updateStatus=()=>{const sync=state.catalog;const ready=sync?.stage==='ready'&&localReady();if(ready&&readyShownAt===undefined)readyShownAt=Date.now();if(!ready)readyShownAt=undefined;syncStatus.hidden=ready&&Date.now()-readyShownAt>=5000;syncStatus.textContent=!sync?'Katalog: server':sync.stage==='ready'&&localReady()?'Katalog lokal siap':sync.stage==='syncing'?`Sinkronisasi katalog: ${sync.products||0}${sync.total?' / '+sync.total:''} produk`:sync.stage==='reload'?'Perubahan pengaturan · muat ulang POS':sync.stage==='waiting'?'Menunggu sinkronisasi katalog':localReady()?'Katalog lokal · pembaruan tertunda':'Katalog: server · sinkronisasi tertunda';syncStatus.title=sync?.error||'';};
+          updateStatus();statusTimer=setInterval(updateStatus,1000);
         });
         owl.useEffect(()=>{
           toolbar?.update(this.litePage,state.pageSize);
         },()=>[this.litePage.page,this.litePage.total,this.litePage.busy,this.litePage.ids]);
-        owl.onWillUnmount(()=>{clearTimeout(timer);this.liteGeneration++;toolbar?.root.remove();visibleIds.clear();});
+        owl.onWillUnmount(()=>{if(refreshCatalogView===refreshView)refreshCatalogView=null;clearTimeout(timer);clearInterval(statusTimer);this.liteGeneration++;toolbar?.root.closest('.pos-lite-paged')?.classList.remove('pos-lite-paged');toolbar?.root.remove();visibleIds.clear();});
       };
     }
   }
 
-  state.inspect=()=>({stage:state.stage,products:service?.models?.['product.product']?.getAll().length,rules:service?.models?.['product.pricelist.item']?.getAll().length,orders:service?.models?.['pos.order']?.getAll().length,heap:performance.memory?.usedJSHeapSize});
+  state.inspect=()=>({stage:state.stage,products:service?.models?.['product.product']?.getAll().length,rules:service?.models?.['product.pricelist.item']?.getAll().length,orders:service?.models?.['pos.order']?.getAll().length,cache:catalogCache?.stats,catalog:state.catalog,heap:performance.memory?.usedJSHeapSize});
   const names=new Set(['@point_of_sale/app/models/data_service','@point_of_sale/app/store/pos_store','@point_of_sale/app/screens/product_screen/product_screen','@pos_loyalty/overrides/models/pos_store']);
   function intercept(object){
     let define=object.define;

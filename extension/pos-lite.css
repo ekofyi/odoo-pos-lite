@@ -13,3 +13,7 @@
 @media (max-width: 900px) { .pos-lite-pagination { justify-content: center; } .pos-lite-pagination .pl-summary { width: 100%; text-align: center; } }
 @media (max-width: 480px) { .pos-lite-pagination .pl-controls, .pos-lite-pagination .pl-numbers { gap: 2px; } .pos-lite-pagination .pl-controls .pl-button { min-width: 26px; padding: 0 5px; font-size: 11px; } .pos-lite-pagination .pl-ellipsis { padding: 0; } }
 @media (prefers-reduced-motion: reduce) { .pos-lite-pagination .pl-button { transition: none; } }
+
+.pos-lite-pagination .pl-sync { flex-basis: 100%; color: #627168; font-size: 11px; text-align: center; }
+
+.pos-lite-paged > .search-more-button { display: none !important; }

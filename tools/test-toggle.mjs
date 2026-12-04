@@ -35,7 +35,7 @@ assert.equal(script.runAt, 'document_start');
 assert.equal(script.world, 'MAIN');
 assert.equal(script.persistAcrossSessions, true);
 assert.deepEqual([...script.matches], ['http://*/*', 'https://*/*']);
-assert.deepEqual([...script.js], ['schema.js', 'pagination.js', 'pos-lite.js']);
+assert.deepEqual([...script.js], ['schema.js', 'pagination.js', 'cache.js', 'catalog.js', 'catalog-sync.js', 'pos-lite.js']);
 assert.deepEqual([...script.css], ['pos-lite.css']);
 assert.equal((await app.send({type: 'getEnabled'})).enabled, true);
 assert.equal((await app.send({type: 'setEnabled', enabled: false})).enabled, false);

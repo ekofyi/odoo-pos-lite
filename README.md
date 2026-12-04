@@ -5,9 +5,10 @@ Ekstensi Chrome untuk memuat katalog Odoo POS secara bertahap, sehingga browser 
 ## Fitur
 
 - **Pemuatan bertahap:** 60 produk per halaman, dengan cache produk terbatas.
-- **Pencarian dan kategori:** mengambil hasil sesuai kebutuhan dari server.
+- **Pencarian dan kategori:** memakai katalog lokal setelah sinkronisasi lengkap, dengan fallback server.
 - **Pagination:** nomor halaman, jumlah hasil, navigasi pertama/terakhir, dan lompat ke halaman tertentu.
 - **Toggle ON/OFF:** aktif secara default dan menyimpan pilihan setelah Chrome ditutup.
+- **Katalog lokal:** seluruh produk register dan aturan harga disimpan bertahap di IndexedDB. Pagination, pencarian, dan scan memakai disk setelah status **Katalog lokal siap**; produk di memori tetap dibatasi.
 - **Register dinamis:** mengikuti konfigurasi register dan sesi POS yang sedang dibuka.
 - **Deteksi halaman POS:** mengenali endpoint `/pos/ui` dan `/pos/web` pada domain HTTP/HTTPS apa pun, termasuk saat dipasang di balik prefix reverse proxy.
 
@@ -28,19 +29,25 @@ Jika mengunduh source repositori, pilih folder **extension** di dalamnya dengan 
 3. Gunakan pencarian, kategori, atau tombol pagination untuk menemukan produk.
 4. Untuk lompat langsung, isi **Ke halaman**, lalu tekan **Enter** atau klik **Pergi**.
 
+Saat POS dibuka, 60 produk awal tampil melalui server. Katalog diunduh di latar belakang dalam batch 200 produk, tanpa menaruh seluruh katalog ke model Odoo di RAM. Selama status sinkronisasi belum selesai, pencarian dan scan tetap memakai server/cache singkat. Setelah **Katalog lokal siap**, produk di luar halaman yang tampil juga dapat ditemukan dari disk. Keterangan siap hilang setelah 5 detik. Navigasi hasil menggunakan pagination; tombol native **Search more** disembunyikan ketika pagination aktif.
+
+Katalog disimpan menurut origin, database, pengguna, perusahaan, register, konteks, dan kontrak/pengaturan adapter. **Sinkronisasi berjalan sekali setiap halaman POS dibuka atau di-reload.** Katalog lengkap dari pembukaan sebelumnya dapat digunakan sambil pembaruan awal berlangsung. Produk yang tidak berubah disalin antarversi lokal; perubahan produk/template, keanggotaan katalog, penghapusan produk, packaging, dan aturan harga diperbarui melalui server.
+
+Setelah sinkronisasi selesai, katalog dipakai selama halaman terbuka tanpa sinkronisasi berkala atau kedaluwarsa berdasarkan waktu. Untuk mengambil perubahan produk dan harga dari server, **reload halaman POS**. Jika sinkronisasi gagal, reload untuk mencoba kembali; generasi lengkap sebelumnya tetap tersedia bila identitasnya cocok. Barcode yang tidak ditemukan lokal, query yang belum didukung, gambar produk, pelanggan, kartu loyalty, serta proses transaksi masih dapat membutuhkan jaringan.
+
 Klik ikon ekstensi untuk mengatur **Mode ringan**. Perubahan ON/OFF berlaku setelah halaman POS dimuat ulang. Saat OFF, Odoo kembali memakai pemuatan data aslinya.
 
 Untuk memperbarui, ganti file ekstensi dengan versi terbaru, klik **Reload** pada kartu ekstensi di `chrome://extensions`, lalu muat ulang halaman POS.
 
 ## Kompatibilitas
 
-Versi **0.3.3 masih preview** dan menggunakan adapter Odoo 18, termasuk kontrak `pos_loyalty` yang diperiksa pada produksi Cermart. Deteksi lintas domain tidak menjamin dukungan untuk semua versi Odoo atau modul kustom.
+Versi **0.5.2 masih preview** dan menggunakan adapter Odoo 18, termasuk kontrak `pos_loyalty` yang diperiksa pada produksi Cermart. Deteksi lintas domain tidak menjamin dukungan untuk semua versi Odoo atau modul kustom.
 
-- Produk yang belum dimuat memerlukan koneksi internet; katalog offline penuh belum tersedia.
+- Katalog lokal lengkap tersedia setelah sinkronisasi berhasil; ini belum menyediakan seluruh alur POS offline.
 - Varian produk, pajak formula, perusahaan berinduk, dan konversi mata uang belum didukung.
 - Combo, refund, perangkat kasir, dan seluruh kombinasi harga/pajak belum divalidasi menyeluruh.
-- Hitungan halaman mengikuti filter dan diperbarui berkala. Lompat ke halaman yang sangat jauh dapat lebih lambat karena query server.
-- Data order aktif dan referensi tertentu masih mengikuti loader server. Penggunaan pada jutaan produk belum dibuktikan lewat pengujian skala tersebut.
+- Hitungan halaman mengikuti filter dan snapshot katalog yang tersedia. Pencarian/hitungan lokal tetap memindai disk; pada dataset besar dapat lebih lambat.
+- Data order aktif dan referensi tertentu masih mengikuti loader server. Penyimpanan dibatasi 150 MiB per generasi, maksimal tiga scope lengkap terbaru per origin, ditambah snapshot yang masih dipakai tab terbuka. Penggunaan pada jutaan produk belum dibuktikan.
 - Produk hadiah/diskon/trigger loyalty dipertahankan dalam memori; produk tersebut mendapat ruang di luar target cache katalog 200 produk. Kartu loyalty dibaca sesuai kebutuhan, bukan seluruh kartu saat startup.
 
 Uji kesesuaian harga, pajak, dan alur transaksi pada lingkungan pengujian sebelum digunakan untuk operasional.

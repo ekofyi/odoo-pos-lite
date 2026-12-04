@@ -62,6 +62,11 @@ try {
     });
     list.after(fixtureToolbar.root); fixtureToolbar.update(fixtureState, 60);
   });
+  await pos.evaluate(()=>{const native=document.createElement('div');native.className='search-more-button';native.textContent='Search more';document.body.append(native);});
+  assert.equal(await pos.locator('.search-more-button').isVisible(),true);
+  await pos.evaluate(()=>document.body.classList.add('pos-lite-paged'));
+  assert.equal(await pos.locator('.search-more-button').isVisible(),false,'native search-more is hidden only with pagination');
+  await pos.evaluate(()=>{document.body.classList.remove('pos-lite-paged');document.querySelector('.search-more-button').remove();});
   assert.equal(await pos.getByRole('button', {name: 'Halaman 8300', exact: true}).getAttribute('aria-current'), 'page');
   assert.ok(await pos.locator('.pl-numbers button').count() <= 7);
   await pos.screenshot({path: 'artifacts/raw/pagination-modern.png'});

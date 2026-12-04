@@ -9,7 +9,7 @@ const script = {
   // check, so database/reverse-proxy prefixes and arbitrary production hosts
   // do not affect detection.
   matches: ['http://*/*', 'https://*/*'],
-  js: ['schema.js', 'pagination.js', 'pos-lite.js'],
+  js: ['schema.js', 'pagination.js', 'cache.js', 'catalog.js', 'catalog-sync.js', 'pos-lite.js'],
   css: ['pos-lite.css'],
   runAt: 'document_start',
   world: 'MAIN',
