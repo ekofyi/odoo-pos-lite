@@ -7,7 +7,7 @@
   if (!/(?:^|\/)pos\/(?:ui|web)\/?$/.test(location.pathname) || globalThis.__POS_LITE__) return;
   let schema = globalThis.__POS_LITE_SCHEMA__;
   const loyaltySchema = globalThis.__POS_LITE_LOYALTY_SCHEMA__;
-  const state = globalThis.__POS_LITE__ = {version:'0.5.3',stage:'installing',requests:[],productLimit:200,pageSize:60};
+  const state = globalThis.__POS_LITE__ = {version:'0.5.4',stage:'installing',requests:[],productLimit:200,pageSize:60};
   const bootstrapModels = ['pos.session','pos.config','pos.order','pos.order.line','pos.pack.operation.lot','pos.payment','pos.payment.method','pos.printer','pos.bill','res.company','account.tax','account.tax.group','res.users','hr.employee','decimal.precision','uom.uom','uom.category','res.country','res.country.state','res.lang','stock.picking.type','res.currency','pos.note','ir.ui.view','ir.module.module','account.cash.rounding','account.fiscal.position','account.fiscal.position.tax'];
   const referenceModels = ['pos.category','product.category'];
   const MAX_REFS = 5000, MAX_OPERATION_RECORDS = 1500;
