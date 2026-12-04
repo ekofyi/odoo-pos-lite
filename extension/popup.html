@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Odoo POS Lite</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <img class="brand-logo" src="assets/odoo-logo.svg" alt="" width="63" height="20">
+    <span class="brand-divider" aria-hidden="true"></span>
+    <h1><span class="sr-only">Odoo </span>POS Lite</h1>
+  </header>
+  <main>
+    <label class="setting" for="enabled">
+      <span>Mode ringan</span>
+      <span class="switch">
+        <input id="enabled" type="checkbox" role="switch" checked disabled>
+        <span class="switch-track" aria-hidden="true"></span>
+      </span>
+    </label>
+    <p id="message" role="status" aria-live="polite" hidden></p>
+  </main>
+  <footer><span class="credit"><img class="credit-icon" src="assets/code-terminal.svg" alt="" width="14" height="14"><a href="https://www.instagram.com/eco.xb/" target="_blank" rel="noopener noreferrer">@eco.xb</a></span><span id="version"></span></footer>
+  <span id="status" class="sr-only" role="status">Memuat pengaturan</span>
+  <script src="popup.js"></script>
+</body>
+</html>

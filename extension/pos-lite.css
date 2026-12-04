@@ -1,0 +1,15 @@
+.pos-lite-pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; background: #fff; border-top: 1px solid #e6e9e7; color: #263a32; font-family: inherit; flex-shrink: 0; }
+.pos-lite-pagination .pl-summary { font-size: 12px; color: #627168; font-variant-numeric: tabular-nums; }
+.pos-lite-pagination .pl-controls, .pos-lite-pagination .pl-numbers { display: flex; align-items: center; justify-content: center; gap: 4px; max-width: 100%; flex-wrap: wrap; }
+.pos-lite-pagination .pl-button { min-width: 34px; height: 34px; padding: 0 9px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: #40574b; font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; transition: background .15s; }
+.pos-lite-pagination .pl-button:hover:enabled { background: #f3edf2; }
+.pos-lite-pagination .pl-button[aria-current="page"] { background: #714b67; color: #fff; }
+.pos-lite-pagination .pl-button:disabled { opacity: .35; cursor: default; }
+.pos-lite-pagination .pl-button:focus-visible, .pos-lite-pagination input:focus-visible { outline: 2px solid #714b67; outline-offset: 2px; }
+.pos-lite-pagination .pl-ellipsis { padding: 0 3px; color: #8e9992; }
+.pos-lite-pagination .pl-jump, .pos-lite-pagination label { display: flex; align-items: center; gap: 8px; margin: 0; color: #627168; font-size: 12px; }
+.pos-lite-pagination input { width: 66px; height: 34px; padding: 0 7px; border: 1px solid #dce4de; border-radius: 8px; background: #fafcfb; color: #263a32; font: inherit; text-align: center; }
+.pos-lite-pagination .pl-jump .pl-button { border-color: #dce4de; }
+@media (max-width: 900px) { .pos-lite-pagination { justify-content: center; } .pos-lite-pagination .pl-summary { width: 100%; text-align: center; } }
+@media (max-width: 480px) { .pos-lite-pagination .pl-controls, .pos-lite-pagination .pl-numbers { gap: 2px; } .pos-lite-pagination .pl-controls .pl-button { min-width: 26px; padding: 0 5px; font-size: 11px; } .pos-lite-pagination .pl-ellipsis { padding: 0; } }
+@media (prefers-reduced-motion: reduce) { .pos-lite-pagination .pl-button { transition: none; } }
