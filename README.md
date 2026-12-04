@@ -13,13 +13,13 @@ Ekstensi Chrome untuk memuat katalog Odoo POS secara bertahap, sehingga browser 
 
 ## Pemasangan
 
-1. Unduh ZIP ekstensi dari [Releases](https://github.com/ekofyi/odoo-pos-lite/releases/latest), lalu ekstrak.
+1. Unduh ZIP ekstensi dari [Releases](https://github.com/ekofyi/odoo-pos-lite/releases), lalu ekstrak.
 2. Buka `chrome://extensions` di Chrome.
 3. Aktifkan **Developer mode / Mode pengembang**.
 4. Klik **Load unpacked / Muat yang belum dipaketkan**.
 5. Pilih folder **extension** dari hasil ekstrak.
 
-Jika mengunduh source repositori, pilih folder **extension** di dalamnya dengan langkah yang sama. Untuk versi preview, lihat [semua rilis](https://github.com/ekofyi/odoo-pos-lite/releases).
+Jika mengunduh source repositori, pilih folder **extension** di dalamnya dengan langkah yang sama.
 
 ## Penggunaan
 
