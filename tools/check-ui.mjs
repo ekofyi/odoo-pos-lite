@@ -46,8 +46,8 @@ try {
 
   // Test actual document_start registration against a completely local response.
   const pos = await context.newPage();
-  await context.route('https://cermat-dev.run-odoo.com/**', route => route.fulfill({contentType: 'text/html', body: '<!doctype html><html><body><div class="product-list">Local fixture</div></body></html>'}));
-  await pos.goto('https://cermat-dev.run-odoo.com/pos/ui?config_id=999');
+  await context.route(/^https?:\/\/(?:pos-example|another-pos)\.test\//, route => route.fulfill({contentType: 'text/html', body: '<!doctype html><html><body><div class="product-list">Local fixture</div></body></html>'}));
+  await pos.goto('https://pos-example.test/pos/ui?config_id=999');
   await pos.waitForFunction(() => globalThis.__POS_LITE__ && globalThis.__POS_LITE_PAGINATION__);
   await pos.setViewportSize({width: 1200, height: 240});
   await pos.evaluate(() => {
@@ -80,6 +80,12 @@ try {
   await pos.setViewportSize({width: 390, height: 300});
   assert.equal(await pos.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await pos.screenshot({path: 'artifacts/raw/pagination-mobile.png'});
+  for (const url of ['https://another-pos.test/pos/ui?config_id=42', 'http://pos-example.test/pos/web?config_id=7']) {
+    await pos.goto(url);
+    await pos.waitForFunction(() => globalThis.__POS_LITE__ && globalThis.__POS_LITE_PAGINATION__);
+  }
+  await pos.goto('https://another-pos.test/pos/ui-unrelated');
+  assert.equal(await pos.evaluate(() => Boolean(globalThis.__POS_LITE__)), false);
   assert.deepEqual(errors, []);
   console.log('Chrome MV3 loaded in isolated profile: default ON, popup persistence, OFF unregister/ON register, MAIN document_start + CSS injection, credit/version, page input click/Enter, last/empty controls and responsive width passed. Local fixture only; live Odoo UI not exercised.');
 } finally {

@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 
-const origin = 'https://cermat-dev.run-odoo.com';
+if (!process.env.ODOO_ORIGIN) throw new Error('Set ODOO_ORIGIN to the Odoo installation URL.');
+const origin = new URL(process.env.ODOO_ORIGIN).origin;
 const endpoint = '/web/dataset/call_kw/pos.session/load_data';
 const rawDir = path.resolve('artifacts/raw');
 fs.mkdirSync(rawDir, { recursive: true, mode: 0o700 });

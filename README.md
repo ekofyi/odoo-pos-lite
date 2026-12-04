@@ -1,8 +1,8 @@
 # Odoo POS Lite (preview)
 
-Ekstensi Chrome Manifest V3 untuk `cermat-dev.run-odoo.com`, preview 0.3.1 dengan register/sesi dinamis untuk kontrak Odoo 18 situs yang diperiksa pada 4 Desember 2026. Seluruh perubahan ada di browser; tidak memasang modul atau mengubah konfigurasi server.
+Ekstensi Chrome Manifest V3, preview 0.3.2, dengan register/sesi dinamis untuk kontrak Odoo 18 yang telah diperiksa. Seluruh perubahan ada di browser; tidak memasang modul atau mengubah konfigurasi server.
 
-Nama dan identitas UI memakai Odoo POS Lite. Dukungan teknis tetap dibatasi ke instalasi Cermat yang diperiksa; perubahan nama bukan dukungan otomatis untuk semua domain Odoo.
+Aktivasi mengikuti path `/pos/ui` dan `/pos/web` pada domain HTTP/HTTPS apa pun. Adapter baru memodifikasi modul POS bila runtime menyediakan ID sesi Odoo, lalu memeriksa versi dan kontrak bootstrap. Deteksi lintas domain bukan jaminan kompatibilitas semua versi atau modul Odoo.
 
 ## Perilaku
 
@@ -28,7 +28,7 @@ Uji UI Odoo sebelumnya menggunakan injeksi `page.addInitScript`. Versi 0.3 juga 
 
 ## Toggle ON/OFF
 
-Klik ikon puzzle Chrome, lalu **Odoo POS Lite**. Popup menyediakan sakelar **Mode ringan**. Kondisi awal **ON**; pilihan disimpan di penyimpanan lokal ekstensi dan berlaku untuk semua register pada situs Cermat. Pilihan OFF tetap tersimpan setelah restart Chrome atau pembaruan ekstensi.
+Klik ikon puzzle Chrome, lalu **Odoo POS Lite**. Popup menyediakan sakelar **Mode ringan**. Kondisi awal **ON**; pilihan disimpan di penyimpanan lokal ekstensi dan berlaku untuk semua register/domain yang cocok. Pilihan OFF tetap tersimpan setelah restart Chrome atau pembaruan ekstensi.
 
 Perubahan berlaku setelah halaman POS dimuat ulang atau register dibuka kembali. Ekstensi tidak melakukan refresh otomatis atau mengganti loader di tengah sesi. Saat OFF, halaman berikutnya menggunakan loader asli Odoo, termasuk pemuatan data besar aslinya. PIN tetap mengikuti aplikasi.
 
@@ -36,7 +36,7 @@ Jika ekstensi sudah dipasang, klik **Reload / Muat ulang** pada kartu ekstensi d
 
 Popup minimalis menampilkan judul, sakelar Mode ringan, versi dari manifest, serta kredit pembuat [@eco.xb](https://www.instagram.com/eco.xb/). Pesan singkat hanya tampil sesudah perubahan atau bila ada kegagalan.
 
-Toggle mengatur registrasi content script persisten melalui service worker (`chrome.scripting`), sehingga loader MAIN world tetap berjalan pada `document_start` tanpa menunggu pembacaan pengaturan asinkron di halaman. Izin `storage` menyimpan toggle dan `scripting` mengatur injeksi; akses host dibatasi ke situs Cermat. `tools/test-toggle.mjs` memeriksa default, penyimpanan, urutan perubahan, pemulihan kegagalan, dan popup memakai mock Chrome API; uji ekstensi MV3 dan tampilan lokal dijalankan melalui `tools/check-ui.mjs`.
+Toggle mengatur registrasi content script persisten melalui service worker (`chrome.scripting`), sehingga loader MAIN world tetap berjalan pada `document_start` tanpa menunggu pembacaan pengaturan asinkron di halaman. Izin `storage` menyimpan toggle dan `scripting` mengatur injeksi; akses host mencakup HTTP/HTTPS untuk mendukung domain Odoo yang berbeda, sedangkan registrasi script dibatasi ke path POS. `tools/test-toggle.mjs` memeriksa default, penyimpanan, urutan perubahan, pemulihan kegagalan, dan popup memakai mock Chrome API; uji ekstensi MV3 dan tampilan lokal dijalankan melalui `tools/check-ui.mjs`.
 
 Laporan mekanisme register dan matriks uji: [COMPATIBILITY.md](COMPATIBILITY.md). Pemuatan awal aktual berhasil lewat API baca pada 11 register bersesi aktif. Lima register tanpa sesi (termasuk BJM) belum diuji langsung; cabang tanpa pricelist/HR diuji memakai fixture simulasi. Ini bukan validasi transaksi pada semua register.
 
@@ -70,6 +70,12 @@ Odoo memiliki aturan satu tab POS aktif. Membuka POS yang sama di tab lain bisa 
 
 `tools/pos-analyze.mjs` adalah pemantau lokal untuk sesi penelitian ini, dengan lokasi browser/Playwright sesuai host saat ini. `tools/check-pagination.mjs` berisi pemeriksaan UI setelah PIN diisi pengguna.
 
+
+## Paket rilis GitHub
+
+ZIP siap ekstrak tersedia sebagai `releases/odoo-pos-lite-preview.zip`. Di GitHub, buka **Releases → Draft a new release**, buat tag sesuai manifest (misalnya `v0.3.2`), lalu lampirkan ZIP tersebut pada Assets dan tandai **pre-release** selama versi ini masih preview. Publikasikan rilis setelah memilih repositori tujuan.
+
+Pengguna mengunduh ZIP dari Assets, mengekstrak, lalu memilih folder `extension` melalui **Load unpacked** di `chrome://extensions`. ZIP source otomatis dari GitHub berisi seluruh repositori; ZIP terlampir memuat ekstensi dan dokumentasi yang diperlukan.
 
 ## Aset merek
 

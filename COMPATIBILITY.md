@@ -1,6 +1,6 @@
 # Pemeriksaan kompatibilitas register — preview 0.2.0
 
-Tanggal 4 Desember 2026, situs `cermat-dev.run-odoo.com`. Pemeriksaan memakai API baca dengan sesi login persisten yang sudah diberikan pengguna. Tidak membuka UI register lain, membuat/menutup sesi, mengubah konfigurasi, atau mengirim transaksi selama pemeriksaan antarregister ini.
+Tanggal 4 Desember 2026, satu instalasi dev Odoo 18. Pemeriksaan memakai API baca dengan sesi login persisten yang sudah diberikan pengguna. Tidak membuka UI register lain, membuat/menutup sesi, mengubah konfigurasi, atau mengirim transaksi selama pemeriksaan antarregister ini.
 
 ## Mekanisme register
 
@@ -65,3 +65,8 @@ Session login dipertahankan di `.browser-profile/` sampai server kedaluwarsa. PI
 Popup minimalis dengan toggle persisten, versi dinamis, dan kredit @eco.xb. Pagination menampilkan total hasil/halaman dan input lompat. `search_count` memakai domain yang sama dengan katalog, cache 30 detik; maju/mundur tetap keyset, lompat nomor menggunakan offset server, halaman terakhir memakai pembacaan terbalik. Jumlah produk/halaman aktual bergantung filter dan perubahan server; belum diukur ulang pada UI Odoo langsung. Search_count dan offset besar bisa mahal di server pada skala jutaan record.
 
 Uji Chrome MV3 dengan profil sementara memeriksa popup aktual, default ON/OFF/ON, registrasi MAIN document_start + CSS, serta toolbar pada halaman fixture yang seluruh responsnya lokal. Tidak membuka POS atau memakai profil login pengguna untuk uji ini.
+
+
+## Aktivasi lintas domain versi 0.3.2
+
+Registrasi script mengenali `/pos/ui` dan `/pos/web` pada HTTP/HTTPS, tanpa daftar domain tertentu. Path lain diabaikan; patch modul memerlukan ID sesi positif dari runtime Odoo. RPC tetap relatif ke origin halaman aktif, mengikuti sesi dan izin pengguna. Pemeriksaan kontrak/bootstrap tetap diperlukan, sehingga domain lain belum otomatis terbukti kompatibel. Uji ekstensi memakai dua hostname `.test` dan path HTTP `/pos/web` dengan respons lokal. Tidak ada klaim validasi server Odoo lain.

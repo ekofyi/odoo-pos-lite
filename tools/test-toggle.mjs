@@ -34,6 +34,7 @@ const script = [...app.scripts.values()][0];
 assert.equal(script.runAt, 'document_start');
 assert.equal(script.world, 'MAIN');
 assert.equal(script.persistAcrossSessions, true);
+assert.deepEqual([...script.matches], ['http://*/pos/ui*', 'https://*/pos/ui*', 'http://*/pos/web*', 'https://*/pos/web*']);
 assert.deepEqual([...script.js], ['schema.js', 'pagination.js', 'pos-lite.js']);
 assert.deepEqual([...script.css], ['pos-lite.css']);
 assert.equal((await app.send({type: 'getEnabled'})).enabled, true);

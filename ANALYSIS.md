@@ -1,6 +1,6 @@
 # Hasil analisis POS config 60
 
-Tanggal: 4 Desember 2026. Target: `https://cermat-dev.run-odoo.com/pos/ui?config_id=60&from_backend=True`.
+Tanggal: 4 Desember 2026. Target: satu instalasi dev Odoo 18, halaman `/pos/ui?config_id=60&from_backend=True`.
 
 ## Batasan pengguna
 

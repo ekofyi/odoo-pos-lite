@@ -2,10 +2,10 @@
 
 // Register the complete MAIN-world loader before the next navigation. Reading
 // storage asynchronously inside document_start would race Odoo's module loader.
-const scriptId = 'cermat-pos-lite';
+const scriptId = 'odoo-pos-lite';
 const script = {
   id: scriptId,
-  matches: ['https://cermat-dev.run-odoo.com/pos/ui*'],
+  matches: ['http://*/pos/ui*', 'https://*/pos/ui*', 'http://*/pos/web*', 'https://*/pos/web*'],
   js: ['schema.js', 'pagination.js', 'pos-lite.js'],
   css: ['pos-lite.css'],
   runAt: 'document_start',
@@ -19,7 +19,11 @@ function serial(task) {
   return result;
 }
 async function apply(enabled) {
-  const registered = await chrome.scripting.getRegisteredContentScripts({ids: [scriptId]});
+  const all = await chrome.scripting.getRegisteredContentScripts();
+  // Remove registrations from older versions of this extension on upgrade.
+  const obsolete = all.filter(item => item.id !== scriptId).map(item => item.id);
+  if (obsolete.length) await chrome.scripting.unregisterContentScripts({ids: obsolete});
+  const registered = all.filter(item => item.id === scriptId);
   if (enabled) {
     if (registered.length) await chrome.scripting.updateContentScripts([script]);
     else await chrome.scripting.registerContentScripts([script]);

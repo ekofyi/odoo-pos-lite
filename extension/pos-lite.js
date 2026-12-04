@@ -1,9 +1,9 @@
-/* Site-specific preview. All RPCs use the current user's normal Odoo permissions. */
+/* Odoo 18 adapter preview. RPCs use the current user's normal Odoo permissions. */
 (() => {
   'use strict';
-  if (!location.pathname.startsWith('/pos/ui') || globalThis.__POS_LITE__) return;
+  if (!/^\/pos\/(ui|web)\/?$/.test(location.pathname) || globalThis.__POS_LITE__) return;
   const schema = globalThis.__POS_LITE_SCHEMA__;
-  const state = globalThis.__POS_LITE__ = {version:'0.3.1',stage:'installing',requests:[],productLimit:200,pageSize:60};
+  const state = globalThis.__POS_LITE__ = {version:'0.3.2',stage:'installing',requests:[],productLimit:200,pageSize:60};
   const bootstrapModels = ['pos.session','pos.config','pos.order','pos.order.line','pos.pack.operation.lot','pos.payment','pos.payment.method','pos.printer','pos.bill','res.company','account.tax','account.tax.group','res.users','hr.employee','decimal.precision','uom.uom','uom.category','res.country','res.country.state','res.lang','stock.picking.type','res.currency','pos.note','ir.ui.view','ir.module.module','account.cash.rounding','account.fiscal.position','account.fiscal.position.tax'];
   const referenceModels = ['pos.category','product.category'];
   const MAX_REFS = 5000, MAX_OPERATION_RECORDS = 1500;
@@ -199,6 +199,7 @@
     state.productsInMemory=remaining;
   }
   function patch(name,exports,require) {
+    if(!Number.isSafeInteger(odoo.pos_session_id)||odoo.pos_session_id<=0)return;
     if(patched.has(name))return;patched.add(name);
     if(name==='@point_of_sale/app/models/data_service'){
       const proto=exports.PosData.prototype;

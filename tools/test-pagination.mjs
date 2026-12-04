@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import assert from 'node:assert/strict';
 
-const sandbox = {location: {pathname: '/pos/ui', search: '?config_id=60'}, URLSearchParams, performance, setTimeout};
+const sandbox = {location: {pathname: '/pos/ui', search: '?config_id=60'}, URLSearchParams, performance, setTimeout, odoo: {pos_session_id: 1}};
 vm.createContext(sandbox);
 for (const file of ['schema.js', 'pagination.js', 'pos-lite.js']) vm.runInContext(fs.readFileSync('extension/' + file, 'utf8'), sandbox);
 const pagination = sandbox.__POS_LITE_PAGINATION__;
@@ -19,6 +19,16 @@ assert.equal(plan.page, 1); assert.equal(plan.limit, 60);
 plan = pagination.plan({total: 121, size, current: 1, target: 0, firstId: 500, lastId: 700, adjacent: true});
 assert.deepEqual([...plan.boundary], ['id', '<', 500]); assert.equal(plan.reverse, true);
 assert.ok(pagination.windowPages(8000, 16000).length <= 7, 'page controls remain bounded for millions of products');
+for (const pathname of ['/pos/ui-other', '/web', '/shop']) {
+  const unrelated = {location: {pathname}};
+  vm.runInNewContext(fs.readFileSync('extension/pos-lite.js', 'utf8'), unrelated);
+  assert.equal(unrelated.__POS_LITE__, undefined, 'unrelated path ignored');
+}
+const noSession = {location: {pathname: '/pos/ui'}, URLSearchParams, performance, setTimeout, odoo: {define(name, deps, factory) {factory(() => ({}));}}};
+vm.runInNewContext(fs.readFileSync('extension/pos-lite.js', 'utf8'), noSession);
+class UnrelatedData {}
+noSession.odoo.define('@point_of_sale/app/models/data_service', [], () => ({PosData: UnrelatedData}));
+assert.equal(UnrelatedData.prototype.loadInitialData, undefined, 'module is not patched without a valid POS session');
 
 class ProductScreen {setup() {}}
 sandbox.odoo.define = (name, deps, factory) => factory(() => ({useState: x => x, useEffect() {}, onMounted() {}, onWillUnmount() {}}));
