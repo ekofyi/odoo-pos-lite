@@ -5,7 +5,10 @@
 const scriptId = 'odoo-pos-lite';
 const script = {
   id: scriptId,
-  matches: ['http://*/pos/ui*', 'https://*/pos/ui*', 'http://*/pos/web*', 'https://*/pos/web*'],
+  // Register on every HTTP(S) page. The page script makes the final endpoint
+  // check, so database/reverse-proxy prefixes and arbitrary production hosts
+  // do not affect detection.
+  matches: ['http://*/*', 'https://*/*'],
   js: ['schema.js', 'pagination.js', 'pos-lite.js'],
   css: ['pos-lite.css'],
   runAt: 'document_start',

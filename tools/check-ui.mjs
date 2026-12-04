@@ -84,6 +84,8 @@ try {
     await pos.goto(url);
     await pos.waitForFunction(() => globalThis.__POS_LITE__ && globalThis.__POS_LITE_PAGINATION__);
   }
+  await pos.goto('https://another-pos.test/odoo/pos/ui?config_id=8');
+  await pos.waitForFunction(() => globalThis.__POS_LITE__ && globalThis.__POS_LITE_PAGINATION__);
   await pos.goto('https://another-pos.test/pos/ui-unrelated');
   assert.equal(await pos.evaluate(() => Boolean(globalThis.__POS_LITE__)), false);
   assert.deepEqual(errors, []);

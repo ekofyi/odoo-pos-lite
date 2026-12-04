@@ -19,10 +19,15 @@ assert.equal(plan.page, 1); assert.equal(plan.limit, 60);
 plan = pagination.plan({total: 121, size, current: 1, target: 0, firstId: 500, lastId: 700, adjacent: true});
 assert.deepEqual([...plan.boundary], ['id', '<', 500]); assert.equal(plan.reverse, true);
 assert.ok(pagination.windowPages(8000, 16000).length <= 7, 'page controls remain bounded for millions of products');
-for (const pathname of ['/pos/ui-other', '/web', '/shop']) {
+for (const pathname of ['/pos/ui-other', '/web', '/shop', '/odoo/pos/ui-other']) {
   const unrelated = {location: {pathname}};
   vm.runInNewContext(fs.readFileSync('extension/pos-lite.js', 'utf8'), unrelated);
   assert.equal(unrelated.__POS_LITE__, undefined, 'unrelated path ignored');
+}
+for (const pathname of ['/odoo/pos/ui', '/database-1/pos/web/']) {
+  const prefixed = {location: {pathname}, URLSearchParams, performance, setTimeout, odoo: {pos_session_id: 1}};
+  vm.runInNewContext(fs.readFileSync('extension/pos-lite.js', 'utf8'), prefixed);
+  assert.ok(prefixed.__POS_LITE__, 'POS endpoint is detected below a deployment prefix');
 }
 const noSession = {location: {pathname: '/pos/ui'}, URLSearchParams, performance, setTimeout, odoo: {define(name, deps, factory) {factory(() => ({}));}}};
 vm.runInNewContext(fs.readFileSync('extension/pos-lite.js', 'utf8'), noSession);
