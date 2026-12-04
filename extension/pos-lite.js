@@ -3,7 +3,7 @@
   'use strict';
   if (!location.pathname.startsWith('/pos/ui') || globalThis.__POS_LITE__) return;
   const schema = globalThis.__POS_LITE_SCHEMA__;
-  const state = globalThis.__POS_LITE__ = {version:'0.2.0',stage:'installing',requests:[],productLimit:200,pageSize:60};
+  const state = globalThis.__POS_LITE__ = {version:'0.3.1',stage:'installing',requests:[],productLimit:200,pageSize:60};
   const bootstrapModels = ['pos.session','pos.config','pos.order','pos.order.line','pos.pack.operation.lot','pos.payment','pos.payment.method','pos.printer','pos.bill','res.company','account.tax','account.tax.group','res.users','hr.employee','decimal.precision','uom.uom','uom.category','res.country','res.country.state','res.lang','stock.picking.type','res.currency','pos.note','ir.ui.view','ir.module.module','account.cash.rounding','account.fiscal.position','account.fiscal.position.tax'];
   const referenceModels = ['pos.category','product.category'];
   const MAX_REFS = 5000, MAX_OPERATION_RECORDS = 1500;
@@ -261,29 +261,57 @@
         if(!ids)return this.pos.models['product.product'].getAll().slice(0,state.pageSize);
         return ids.map(id=>this.pos.models['product.product'].get(id)).filter(p=>p&&p.canBeDisplayed&&!this.pos.hiddenProductIds.has(p.id)&&!this.pos.session._pos_special_products_ids.includes(p.id));
       }});
+      const pagination=globalThis.__POS_LITE_PAGINATION__;
+      if(!pagination)fail('Pagination module unavailable. Reload the extension and POS.');
       proto.loadProductFromDB=async function(direction='reset'){
+        if(typeof direction==='number'&&!Number.isSafeInteger(direction))return [];
         const word=this.pos.searchProductWord.trim(),category=this.pos.selectedCategory;
         const generation=++this.liteGeneration;
-        const boundary=direction==='next'?this.litePage.lastId:this.litePage.firstId;
-        const requestedPage=direction==='next'?this.litePage.page+1:direction==='previous'?Math.max(0,this.litePage.page-1):0;
+        const priorPage=this.litePage.page;
+        const requestedPage=typeof direction==='number'?direction:direction==='next'?priorPage+1:direction==='previous'?priorPage-1:direction==='last'?Infinity:0;
         this.litePage.busy=true;
         return serial(async()=>{
           if(generation!==this.liteGeneration)return [];
           const domain=productDomain(this.pos.config.raw);
-          if(direction==='next')domain.push(['id','>',boundary]);
-          if(direction==='previous')domain.push(['id','<',boundary]);
+          const hidden=[...this.pos.hiddenProductIds,...this.pos.session._pos_special_products_ids];
+          if(hidden.length)domain.push(['id','not in',hidden]);
           if(word)domain.push('|','|',['name','ilike',word],['default_code','ilike',word],['barcode','ilike',word]);
-          if(category?.id)domain.push(['pos_categ_ids','in',category.getAllChildren().map(c=>c.id)]);
-          const rows=await this.pos.data.searchRead('product.product',domain,fields('product.product'),{limit:state.pageSize,order:direction==='previous'?'id desc':'id asc',context:{bin_size:true,display_default_code:false}});
-          if(direction==='previous')rows.reverse();
+          if(category?.id)domain.push(['pos_categ_ids','in',[category.id,...category.getAllChildren().map(c=>c.id)]]);
+          const key=JSON.stringify(domain),now=Date.now();
+          let total=this.liteCount?.key===key&&now-this.liteCount.time<30000?this.liteCount.total:null;
+          const count=async()=>{
+            const value=await this.pos.data.orm.silent.call('product.product','search_count',[domain],{context:rpcContext});
+            if(!Number.isSafeInteger(value)||value<0)fail('Invalid product count.');
+            this.liteCount={key,time:Date.now(),total:value};return value;
+          };
+          if(total===null)total=await count();
+          if(generation!==this.liteGeneration)return [];
+          const sameQuery=this.liteActiveQuery===key;
+          const makePlan=adjacent=>pagination.plan({total,size:state.pageSize,current:priorPage,target:direction==='last'?Math.max(0,pagination.pages(total,state.pageSize)-1):requestedPage,firstId:this.litePage.firstId,lastId:this.litePage.lastId,adjacent});
+          let plan=makePlan(sameQuery&&(direction==='next'||direction==='previous'));
+          const fetchPage=async()=>{
+            if(!total)return [];
+            const pageDomain=plan.boundary?[...domain,plan.boundary]:domain;
+            const result=await this.pos.data.searchRead('product.product',pageDomain,fields('product.product'),{limit:plan.limit,offset:plan.offset,order:plan.order,context:{bin_size:true,display_default_code:false}});
+            if(plan.reverse)result.reverse();return result;
+          };
+          let rows=await fetchPage();
+          if(generation!==this.liteGeneration)return [];
+          // A catalog can change while browsing. Recount once if a formerly
+          // valid page has disappeared, then clamp to the new last page.
+          if(!rows.length&&total){
+            total=await count();plan=makePlan(false);rows=await fetchPage();
+          }
+          if(generation!==this.liteGeneration)return [];
           await this.pos._loadMissingPricelistItems(rows);
           if(generation===this.liteGeneration){
             visibleIds.clear();for(const r of rows)visibleIds.add(r.id);
+            this.liteActiveQuery=key;
             this.litePage.ids=rows.map(r=>r.id);this.litePage.firstId=rows[0]?.id||0;this.litePage.lastId=rows.at(-1)?.id||0;
-            this.litePage.page=requestedPage;this.litePage.hasNext=direction==='previous'||rows.length===state.pageSize;this.litePage.busy=false;
+            this.litePage.page=plan.page;this.litePage.total=total;this.litePage.hasNext=plan.page+1<pagination.pages(total,state.pageSize);this.litePage.busy=false;
           }
           prune();return rows;
-        }).catch(error=>{this.litePage.busy=false;state.error=String(error);this.pos.notification.add(String(error),{type:'danger'});throw error;});
+        }).catch(error=>{if(generation===this.liteGeneration){this.litePage.busy=false;state.error=String(error);this.pos.notification.add(String(error),{type:'danger'});}throw error;});
       };
       proto.onPressEnterKey=async function(){
         if(this.litePage.busy)return;
@@ -293,36 +321,25 @@
         setup.apply(this,args);
         this.liteGeneration=0;
         const initialIds=state.catalogIds||[];
-        this.litePage=owl.useState({page:0,ids:initialIds,hasNext:initialIds.length===state.pageSize,busy:false,firstId:initialIds[0]||0,lastId:initialIds.at(-1)||0});
+        this.litePage=owl.useState({page:0,ids:initialIds,hasNext:initialIds.length===state.pageSize,total:null,busy:false,firstId:initialIds[0]||0,lastId:initialIds.at(-1)||0});
         visibleIds.clear();for(const id of this.litePage.ids)visibleIds.add(id);
         let timer;
         owl.useEffect(()=>{
-          clearTimeout(timer);this.liteGeneration++;this.litePage.page=0;
+          clearTimeout(timer);this.liteGeneration++;this.litePage.busy=true;
           timer=setTimeout(()=>this.loadProductFromDB().catch(()=>{}),350);
           return()=>clearTimeout(timer);
         },()=>[this.pos.searchProductWord,this.pos.selectedCategory?.id]);
         let toolbar;
         owl.onMounted(()=>{
-          toolbar=document.createElement('div');toolbar.className='pos-lite-pagination d-flex align-items-center justify-content-center gap-2 p-2';
-          toolbar.setAttribute('aria-label','Halaman produk');
-          const previous=document.createElement('button'),next=document.createElement('button'),label=document.createElement('span');
-          previous.textContent='Sebelumnya';next.textContent='Berikutnya';
-          for(const button of [previous,next]){button.type='button';button.className='btn btn-secondary';}
-          previous.onclick=()=>{if(!this.litePage.busy&&this.litePage.page>0){this.loadProductFromDB('previous').catch(()=>{});}};
-          next.onclick=()=>{if(!this.litePage.busy&&this.litePage.hasNext){this.loadProductFromDB('next').catch(()=>{});}};
-          toolbar.append(previous,label,next);
+          toolbar=pagination.toolbar(target=>{if(!this.litePage.busy)this.loadProductFromDB(target).catch(()=>{});});
           const list=document.querySelector('.product-list');
-          if(list)list.insertAdjacentElement('afterend',toolbar);
-          this.liteToolbar={previous,next,label};
+          if(list)list.insertAdjacentElement('afterend',toolbar.root);
+          toolbar.update(this.litePage,state.pageSize);
         });
         owl.useEffect(()=>{
-          if(!this.liteToolbar)return;
-          const {previous,next,label}=this.liteToolbar;
-          previous.disabled=this.litePage.busy||this.litePage.page===0;
-          next.disabled=this.litePage.busy||!this.litePage.hasNext;
-          label.textContent=this.litePage.busy?'Memuat produk…':`Halaman ${this.litePage.page+1} · ${this.litePage.ids.length} produk`;
-        },()=>[this.litePage.page,this.litePage.busy,this.litePage.hasNext,this.litePage.ids]);
-        owl.onWillUnmount(()=>{clearTimeout(timer);this.liteGeneration++;toolbar?.remove();visibleIds.clear();});
+          toolbar?.update(this.litePage,state.pageSize);
+        },()=>[this.litePage.page,this.litePage.total,this.litePage.busy,this.litePage.ids]);
+        owl.onWillUnmount(()=>{clearTimeout(timer);this.liteGeneration++;toolbar?.root.remove();visibleIds.clear();});
       };
     }
   }

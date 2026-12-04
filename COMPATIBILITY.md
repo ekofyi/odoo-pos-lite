@@ -58,3 +58,10 @@ PKY 03/08/10/13 dan BJM (config 48/53/55/58/62) belum memiliki sesi aktif saat p
 Uji UI sebelumnya (pagination, pencarian, kategori, satu barcode/harga) dilakukan pada config 60 versi 0.1 dengan injeksi awal Playwright. Versi 0.2 belum diuji UI menyeluruh, pemasangan MV3 langsung, atau transaksi kasir. Pemulihan penuh state order, pajak/harga seluruh pricelist, refund, combo, hardware, offline, kompatibilitas update Odoo, serta skala jutaan record masih perlu pengujian. Metadata model yang tidak diminta saat bootstrap masih snapshot statis. Pemeriksaan kontrak parsial bukan jaminan deteksi seluruh perubahan server.
 
 Session login dipertahankan di `.browser-profile/` sampai server kedaluwarsa. PIN tetap mengikuti aturan aplikasi, tidak dibaca atau diekspor.
+
+
+## UI versi 0.3
+
+Popup minimalis dengan toggle persisten, versi dinamis, dan kredit @eco.xb. Pagination menampilkan total hasil/halaman dan input lompat. `search_count` memakai domain yang sama dengan katalog, cache 30 detik; maju/mundur tetap keyset, lompat nomor menggunakan offset server, halaman terakhir memakai pembacaan terbalik. Jumlah produk/halaman aktual bergantung filter dan perubahan server; belum diukur ulang pada UI Odoo langsung. Search_count dan offset besar bisa mahal di server pada skala jutaan record.
+
+Uji Chrome MV3 dengan profil sementara memeriksa popup aktual, default ON/OFF/ON, registrasi MAIN document_start + CSS, serta toolbar pada halaman fixture yang seluruh responsnya lokal. Tidak membuka POS atau memakai profil login pengguna untuk uji ini.

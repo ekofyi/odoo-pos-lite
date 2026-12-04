@@ -1,13 +1,15 @@
-# Cermat POS Lite (preview)
+# Odoo POS Lite (preview)
 
-Ekstensi Chrome Manifest V3 untuk `cermat-dev.run-odoo.com`, preview 0.2.0 dengan register/sesi dinamis untuk kontrak Odoo 18 situs yang diperiksa pada 4 Desember 2026. Seluruh perubahan ada di browser; tidak memasang modul atau mengubah konfigurasi server.
+Ekstensi Chrome Manifest V3 untuk `cermat-dev.run-odoo.com`, preview 0.3.1 dengan register/sesi dinamis untuk kontrak Odoo 18 situs yang diperiksa pada 4 Desember 2026. Seluruh perubahan ada di browser; tidak memasang modul atau mengubah konfigurasi server.
+
+Nama dan identitas UI memakai Odoo POS Lite. Dukungan teknis tetap dibatasi ke instalasi Cermat yang diperiksa; perubahan nama bukan dukungan otomatis untuk semua domain Odoo.
 
 ## Perilaku
 
 - Mengganti loader sebelum inisialisasi POS. Bootstrap hanya meminta model konfigurasi, session, kasir, pajak, satuan, dan referensi dasar.
 - Mengambil 60 produk katalog awal dengan API `search_read` yang tersedia di server, ditambah produk tip/down payment dan dependensi order aktif bila diperlukan.
 - Membaca perusahaan, pricelist, kategori turunan, serta hak kasir dari register runtime; tidak menyimpan daftar ID register. Base pricelist ditelusuri sesuai aturan yang dimuat.
-- Pencarian dan kategori meminta halaman produk berikutnya sesuai kebutuhan, dengan tombol Sebelumnya/Berikutnya. Pagination menggunakan batas ID (keyset), bukan offset yang semakin besar.
+- Pencarian dan kategori meminta halaman produk berikutnya sesuai kebutuhan, dengan tombol Sebelumnya/Berikutnya. Navigasi maju/mundur menggunakan batas ID (keyset). Lompat langsung ke nomor halaman memakai offset server; halaman terakhir dibaca terbalik dengan jumlah sisa yang tepat.
 - Pembacaan katalog memakai RPC silent dan status lokal. Daftar sebelumnya tetap tampil sampai halaman produk dan harga siap; ekstensi tidak mengetik kata apa pun ke searchbox.
 - Aturan pricelist diambil untuk produk yang dimuat dan aturan umum yang relevan.
 - Target cache 200 produk. Produk yang dipakai order atau halaman aktif dilindungi; jumlahnya bisa melebihi target jika data aktif memang lebih besar.
@@ -22,9 +24,29 @@ Ekstensi Chrome Manifest V3 untuk `cermat-dev.run-odoo.com`, preview 0.2.0 denga
 4. Buka register melalui dashboard POS seperti biasa. Ekstensi membaca config/session dari register yang dipilih. Membuka register tanpa sesi aktif dapat memulai sesi melalui perilaku asli Odoo.
 5. Masuk kasir dengan PIN seperti biasa. Periksa pencarian, kategori, harga, dan barcode pada lingkungan dev sebelum memakai transaksi.
 
-Pengujian otomatis sejauh ini menyuntikkan file ekstensi melalui `page.addInitScript`, yaitu logika yang sama sebelum JavaScript aplikasi berjalan. Pemasangan Manifest V3 secara langsung belum diverifikasi.
+Uji UI Odoo sebelumnya menggunakan injeksi `page.addInitScript`. Versi 0.3 juga diuji sebagai ekstensi MV3 sungguhan pada profil Chrome sementara terpisah, dengan halaman fixture lokal untuk verifikasi popup, registrasi script/CSS dan kontrol pagination. Ini belum memvalidasi UI Odoo langsung versi terbaru.
+
+## Toggle ON/OFF
+
+Klik ikon puzzle Chrome, lalu **Odoo POS Lite**. Popup menyediakan sakelar **Mode ringan**. Kondisi awal **ON**; pilihan disimpan di penyimpanan lokal ekstensi dan berlaku untuk semua register pada situs Cermat. Pilihan OFF tetap tersimpan setelah restart Chrome atau pembaruan ekstensi.
+
+Perubahan berlaku setelah halaman POS dimuat ulang atau register dibuka kembali. Ekstensi tidak melakukan refresh otomatis atau mengganti loader di tengah sesi. Saat OFF, halaman berikutnya menggunakan loader asli Odoo, termasuk pemuatan data besar aslinya. PIN tetap mengikuti aplikasi.
+
+Jika ekstensi sudah dipasang, klik **Reload / Muat ulang** pada kartu ekstensi di `chrome://extensions` setelah file versi ini diperbarui. Kemudian muat ulang halaman POS. Pin ikon ekstensi lewat menu puzzle agar tombol mudah diakses.
+
+Popup minimalis menampilkan judul, sakelar Mode ringan, versi dari manifest, serta kredit pembuat [@eco.xb](https://www.instagram.com/eco.xb/). Pesan singkat hanya tampil sesudah perubahan atau bila ada kegagalan.
+
+Toggle mengatur registrasi content script persisten melalui service worker (`chrome.scripting`), sehingga loader MAIN world tetap berjalan pada `document_start` tanpa menunggu pembacaan pengaturan asinkron di halaman. Izin `storage` menyimpan toggle dan `scripting` mengatur injeksi; akses host dibatasi ke situs Cermat. `tools/test-toggle.mjs` memeriksa default, penyimpanan, urutan perubahan, pemulihan kegagalan, dan popup memakai mock Chrome API; uji ekstensi MV3 dan tampilan lokal dijalankan melalui `tools/check-ui.mjs`.
 
 Laporan mekanisme register dan matriks uji: [COMPATIBILITY.md](COMPATIBILITY.md). Pemuatan awal aktual berhasil lewat API baca pada 11 register bersesi aktif. Lima register tanpa sesi (termasuk BJM) belum diuji langsung; cabang tanpa pricelist/HR diuji memakai fixture simulasi. Ini bukan validasi transaksi pada semua register.
+
+## Pagination modern
+
+Toolbar produk menampilkan rentang/jumlah produk, halaman aktif dan total halaman, nomor halaman dengan elipsis, tombol pertama/sebelumnya/berikutnya/terakhir, serta input **Ke halaman**. Input dapat dikirim melalui tombol Pergi atau Enter. Hitungan memakai API baca `search_count` dengan filter pencarian, kategori, perusahaan, dan pengecualian produk tersembunyi/khusus yang sama seperti halaman produk. Jumlah halaman adalah pembulatan ke atas dari jumlah produk dibagi 60; tidak ada jumlah tetap yang diasumsikan.
+
+Hitungan filter yang sama disimpan maksimal 30 detik. Perubahan katalog selama browsing dapat membuat jumlah/posisi sementara berubah; tidak ada snapshot lintas-request. Jika halaman menjadi kosong, adapter menghitung ulang sekali dan membatasi nomor ke halaman valid. Tombol navigasi dinonaktifkan saat memuat; kartu sebelumnya tetap tampil sampai produk dan harga siap. Lompat jauh memakai satu respons halaman terbatas, tetapi offset besar dan search_count tetap dapat lebih lambat pada database jutaan record. Ini membatasi data ke browser, bukan menghilangkan biaya query server.
+
+`tools/test-pagination.mjs` memeriksa batas halaman, keyset, offset, hasil kosong, filter/count cache, dan respons usang. `tools/check-ui.mjs` memeriksa tampilan dan kontrol memakai fixture lokal, tanpa mengakses sesi atau transaksi Odoo asli.
 
 ## Batas preview
 
@@ -47,3 +69,8 @@ Versi 0.2: bootstrap sekitar 224–242 KB; seluruh respons awal sekitar 390–40
 Odoo memiliki aturan satu tab POS aktif. Membuka POS yang sama di tab lain bisa mengembalikan tab sebelumnya ke dashboard. Login kasir/PIN tetap mengikuti Odoo; jangan membuka tab kedua hanya untuk mempertahankan PIN.
 
 `tools/pos-analyze.mjs` adalah pemantau lokal untuk sesi penelitian ini, dengan lokasi browser/Playwright sesuai host saat ini. `tools/check-pagination.mjs` berisi pemeriksaan UI setelah PIN diisi pengguna.
+
+
+## Aset merek
+
+Logo popup disalin dari `https://www.odoo.com/documentation/20.0/_static/img/logos/odoo_logo.svg`. Ikon ekstensi diturunkan dari favicon `https://odoocdn.com/web/image/website/1/favicon?unique=dd95875` ke PNG ukuran 16/32/48/128. Sumber favicon menyediakan 16/32 px; ukuran lebih besar merupakan hasil pembesaran. Aset disimpan lokal di `extension/assets`, tanpa request gambar eksternal saat popup dibuka. Kredit pembuat ekstensi: [@eco.xb](https://www.instagram.com/eco.xb/).

@@ -1,0 +1,26 @@
+:root { color-scheme: light; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #302832; background: #f8f5f8; }
+* { box-sizing: border-box; }
+body { width: 320px; margin: 0; padding: 25px 22px 19px; background: radial-gradient(ellipse at 0 0, #e8dbe9 0, transparent 65%), radial-gradient(ellipse at 100% 100%, #f2e8dd 0, transparent 65%), linear-gradient(135deg, #faf7fb, #f9f7f5); }
+header { display: flex; align-items: center; gap: 13px; padding: 0 3px; min-height: 24px; }
+.brand-logo { display: block; flex-shrink: 0; }
+.brand-divider { width: 1px; height: 18px; background: #714b672b; }
+h1 { font-size: 17px; font-weight: 650; letter-spacing: -.45px; margin: 0; }
+main { margin: 24px 0 21px; }
+.setting { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 15px 16px; font-size: 13px; font-weight: 500; cursor: pointer; min-height: 60px; border: 1px solid #ffffffd9; border-radius: 15px; background: #ffffff9c; box-shadow: 0 3px 14px #57384f06, inset 0 1px #fff; }
+.switch { position: relative; display: inline-flex; width: 44px; height: 26px; flex-shrink: 0; }
+.switch input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; z-index: 1; cursor: pointer; }
+.switch-track { width: 100%; height: 100%; background: #d8d1d8; border-radius: 20px; transition: background .18s; }
+.switch-track::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; background: #fff; border-radius: 50%; box-shadow: 0 1px 3px #152a2426; transition: transform .18s; }
+input:checked + .switch-track { background: #714b67; }
+input:checked + .switch-track::after { transform: translateX(18px); }
+input:focus-visible + .switch-track { outline: 3px solid #b794b0; outline-offset: 3px; }
+input:disabled { cursor: wait; }
+input:disabled + .switch-track { opacity: .5; }
+footer { display: flex; justify-content: space-between; padding: 0 3px; font-size: 11px; color: #827584; letter-spacing: .15px; }
+.credit { display: inline-flex; align-items: center; gap: 5px; font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace; letter-spacing: 0; }
+.credit-icon { display: block; flex-shrink: 0; }
+footer a { color: #6d5870; text-decoration: none; }
+footer a:hover { color: #714b67; text-decoration: underline; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+#message { margin: 10px 3px 0; font-size: 11px; line-height: 1.5; color: #756378; }
+@media (prefers-reduced-motion: reduce) { *, *::after { transition: none !important; } }
