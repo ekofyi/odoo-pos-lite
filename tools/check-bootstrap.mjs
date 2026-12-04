@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import vm from 'node:vm';
 export async function run({context,write,rawDir,origin}) {
  const rpc=async(model,method,args=[],kwargs={})=>{
   const st=Date.now();const res=await context.request.post(`${origin}/web/dataset/call_kw/${model}/${method}`,{data:{id:1,jsonrpc:'2.0',method:'call',params:{model,method,args,kwargs}},timeout:60000});
@@ -8,7 +9,7 @@ export async function run({context,write,rawDir,origin}) {
  const source=fs.readFileSync('extension/pos-lite.js','utf8');
  const bootstrapModels=JSON.parse(source.match(/const bootstrapModels = (\[[^;]+\]);/)[1].replaceAll("'",'"'));
  const schemaSource=fs.readFileSync('extension/schema.js','utf8');
- const schema=JSON.parse(schemaSource.slice(schemaSource.indexOf(' = ')+3).trim().replace(/;$/,''));
+ const metadata={};vm.runInNewContext(schemaSource,metadata);const schema=metadata.__POS_LITE_SCHEMA__;
  const report=[];
  for(const [id,session]of [[46,7773],[47,7761],[59,7774]]){
   const r=await rpc('pos.session','load_data',[session,bootstrapModels]);const c=r.result['pos.config'].data[0];

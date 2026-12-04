@@ -34,12 +34,19 @@ Untuk memperbarui, ganti file ekstensi dengan versi terbaru, klik **Reload** pad
 
 ## Kompatibilitas
 
-Versi **0.3.2 masih preview** dan menggunakan adapter Odoo 18. Deteksi lintas domain tidak menjamin dukungan untuk semua versi Odoo atau modul kustom.
+Versi **0.3.3 masih preview** dan menggunakan adapter Odoo 18, termasuk kontrak `pos_loyalty` yang diperiksa pada produksi Cermart. Deteksi lintas domain tidak menjamin dukungan untuk semua versi Odoo atau modul kustom.
 
 - Produk yang belum dimuat memerlukan koneksi internet; katalog offline penuh belum tersedia.
 - Varian produk, pajak formula, perusahaan berinduk, dan konversi mata uang belum didukung.
 - Combo, refund, perangkat kasir, dan seluruh kombinasi harga/pajak belum divalidasi menyeluruh.
 - Hitungan halaman mengikuti filter dan diperbarui berkala. Lompat ke halaman yang sangat jauh dapat lebih lambat karena query server.
 - Data order aktif dan referensi tertentu masih mengikuti loader server. Penggunaan pada jutaan produk belum dibuktikan lewat pengujian skala tersebut.
+- Produk hadiah/diskon/trigger loyalty dipertahankan dalam memori; produk tersebut mendapat ruang di luar target cache katalog 200 produk. Kartu loyalty dibaca sesuai kebutuhan, bukan seluruh kartu saat startup.
 
 Uji kesesuaian harga, pajak, dan alur transaksi pada lingkungan pengujian sebelum digunakan untuk operasional.
+
+## Analisis produksi lokal
+
+Jalankan `node tools/production-browser.mjs` untuk membuka Playwright dengan ekstensi lokal dan profil login persisten di `.auth/cermart-production/`. Login dilakukan sendiri di browser. Profil diabaikan Git dan digunakan kembali sampai sesi server kedaluwarsa. Jangan membagikan folder `.auth`.
+
+Perintah JSON melalui stdin: `{"action":"tabs"}`, `{"action":"inspect"}`, `{"action":"goto","path":"/odoo/point-of-sale"}`, `{"action":"reload"}`, dan `{"action":"close"}`. Membuka URL register hanya untuk sesi POS yang sudah aktif; Odoo dapat membuat sesi bila belum ada. Lokasi Playwright/Chromium dapat diatur lewat `PLAYWRIGHT_MODULE` dan `CHROMIUM_EXECUTABLE`.

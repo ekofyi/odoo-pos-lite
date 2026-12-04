@@ -5,8 +5,9 @@
   // Detect the endpoint path itself; do not couple activation to a hostname
   // or to the path being rooted at '/'.
   if (!/(?:^|\/)pos\/(?:ui|web)\/?$/.test(location.pathname) || globalThis.__POS_LITE__) return;
-  const schema = globalThis.__POS_LITE_SCHEMA__;
-  const state = globalThis.__POS_LITE__ = {version:'0.3.2',stage:'installing',requests:[],productLimit:200,pageSize:60};
+  let schema = globalThis.__POS_LITE_SCHEMA__;
+  const loyaltySchema = globalThis.__POS_LITE_LOYALTY_SCHEMA__;
+  const state = globalThis.__POS_LITE__ = {version:'0.3.3',stage:'installing',requests:[],productLimit:200,pageSize:60};
   const bootstrapModels = ['pos.session','pos.config','pos.order','pos.order.line','pos.pack.operation.lot','pos.payment','pos.payment.method','pos.printer','pos.bill','res.company','account.tax','account.tax.group','res.users','hr.employee','decimal.precision','uom.uom','uom.category','res.country','res.country.state','res.lang','stock.picking.type','res.currency','pos.note','ir.ui.view','ir.module.module','account.cash.rounding','account.fiscal.position','account.fiscal.position.tax'];
   const referenceModels = ['pos.category','product.category'];
   const MAX_REFS = 5000, MAX_OPERATION_RECORDS = 1500;
@@ -16,6 +17,7 @@
   const serial=fn=>{const result=work.then(fn);work=result.catch(()=>{});return result;};
   const visibleIds=new Set();
   const recentBarcodeIds=new Set();
+  const loyaltyProductIds=new Set();
   const tick = () => new Promise(resolve => setTimeout(resolve,0));
   const fail = message => {state.stage='error';state.error=message;throw new Error('POS Lite: '+message);};
   function fields(model) {
@@ -89,8 +91,13 @@
     'product.attribute.custom.value':['custom_product_template_attribute_value_id'],
     'res.users':['partner_id'],
     'product.packaging':['product_id'],
+    'loyalty.program':['pricelist_ids','trigger_product_ids','rule_ids','reward_ids'],
+    // valid_product_ids is a raw membership list, not a request to load the catalog.
+    'loyalty.rule':['program_id','currency_id'],
+    'loyalty.reward':['program_id','currency_id','discount_line_product_id','reward_product_id','reward_product_ids','reward_product_uom_id','tax_ids'],
+    'loyalty.card':['program_id','partner_id'],
   };
-  async function resolve(data,has,orm) {
+  async function resolve(data,has,orm,maxRecords=MAX_OPERATION_RECORDS) {
     const collected={};let pending=data,total=0;
     while(Object.keys(pending).length){
       const requests={};
@@ -98,7 +105,7 @@
         collected[model]??=[];
         for(const row of rows){
           if(collected[model].some(r=>r.id===row.id))continue;
-          collected[model].push(row);if(++total>MAX_OPERATION_RECORDS)fail('Dependency expansion exceeds the preview limit.');
+          collected[model].push(row);if(++total>maxRecords)fail('Dependency expansion exceeds the preview limit.');
           for(const name of forward[model]||[]){
             const relation=schema[model]?.relations[name];if(!relation?.relation||!schema[relation.relation])continue;
             const values=Array.isArray(row[name])?row[name]:[row[name]];
@@ -120,7 +127,16 @@
   }
   async function bootstrap() {
     state.stage='bootstrap';service=this;
-    const response=await this.orm.call('pos.session','load_data',[odoo.pos_session_id,bootstrapModels]);
+    let response=await this.orm.call('pos.session','load_data',[odoo.pos_session_id,bootstrapModels]);
+    const line=response?.['pos.order.line'];
+    const loyalty=loyaltySchema&&canonical(line?.fields)===canonical(loyaltySchema['pos.order.line'].fields)&&canonical(line?.relations)===canonical(loyaltySchema['pos.order.line'].relations);
+    if(loyalty){
+      schema={...schema,...loyaltySchema};
+      // Keep native program/rule processing. Never request loyalty.card here:
+      // its native loader can return tens of thousands of customer cards.
+      response=await this.orm.call('pos.session','load_data',[odoo.pos_session_id,[...bootstrapModels,'loyalty.program','loyalty.rule','loyalty.reward']]);
+      state.loyalty=true;
+    }
     if(!response?.['pos.config']?.data?.[0])fail('Unsupported bootstrap response.');
     const config=response['pos.config'].data[0];
     const session=response['pos.session']?.data?.[0];
@@ -130,6 +146,10 @@
     for(const[model,meta]of Object.entries(response)){
       if(meta.error)fail('Server denied bootstrap model '+model);
       if(!schema[model]||canonical(meta.fields)!==canonical(schema[model].fields)||canonical(meta.relations)!==canonical(schema[model].relations))fail('Model contract changed: '+model);
+    }
+    if(loyalty){
+      for(const model of ['loyalty.program','loyalty.rule','loyalty.reward'])if(!response[model]||response[model].data.length>MAX_REFS)fail('Loyalty reference limit exceeded: '+model);
+      forward['pos.order.line']=[...forward['pos.order.line'],'reward_id','coupon_id'];
     }
     rpcContext={allowed_company_ids:[config.company_id]};
     const companies=await this.orm.silent.searchRead('res.company',[['id','=',config.company_id]],['id','parent_id','currency_id'],{limit:1,load:false,context:rpcContext});
@@ -158,6 +178,14 @@
     for(const row of special)if(!response['product.product'].data.some(p=>p.id===row.id))response['product.product'].data.push(row);
     const initial=Object.fromEntries(Object.entries(response).map(([m,v])=>[m,v.data]));
     const seen=new Map(Object.entries(initial).map(([m,rows])=>[m,new Set(rows.map(r=>r.id))]));
+    if(loyalty){
+      const loyaltyData=await resolve(Object.fromEntries(['loyalty.program','loyalty.rule','loyalty.reward'].map(m=>[m,response[m].data])),(m,id)=>seen.get(m)?.has(id),this.orm,MAX_REFS);
+      for(const[m,rows]of Object.entries(loyaltyData))for(const row of rows)if(!seen.get(m)?.has(row.id)){response[m].data.push(row);seen.get(m).add(row.id);}
+      for(const row of loyaltyData['product.product']||[])loyaltyProductIds.add(row.id);
+      for(const program of response['loyalty.program'].data)for(const id of program.trigger_product_ids||[])loyaltyProductIds.add(id);
+      for(const reward of response['loyalty.reward'].data)for(const id of [reward.discount_line_product_id,reward.reward_product_id,...(reward.reward_product_ids||[])].filter(Boolean))loyaltyProductIds.add(id);
+      state.loyaltyProducts=loyaltyProductIds.size;
+    }
     const dependencies=await resolve(Object.fromEntries(['product.product','res.partner','pos.order','pos.order.line','res.users'].map(m=>[m,response[m].data])),(m,id)=>seen.get(m)?.has(id),this.orm);
     for(const[m,rows]of Object.entries(dependencies))for(const row of rows)if(!seen.get(m)?.has(row.id)){response[m].data.push(row);seen.get(m).add(row.id);}
     const prices=await loadPrices(response['product.product'].data,response['product.pricelist'].data.map(r=>r.id),this.orm,(m,id)=>seen.get(m)?.has(id));
@@ -165,11 +193,32 @@
     state.stage='models';state.initialProducts=response['product.product'].data.length;
     return response;
   }
+  function detachRewardProducts(products,rewards,productFields) {
+    const inverse='<-loyalty.reward.all_discount_product_ids';
+    const field=productFields?.[inverse];
+    if(!field?.dummy||field.type!=='many2many'||field.inverse_name!=='all_discount_product_ids')return;
+    const removed=new Set(products.map(product=>product.id));
+    // Compact the derived membership once per reward instead of native delete
+    // repeatedly scanning/splicing the same large reactive arrays per product.
+    for(const reward of rewards){
+      const cache=reward.getCacheMap('all_discount_product_ids');
+      if(!products.some(product=>cache.has(product.id)))continue;
+      reward.all_discount_product_ids=reward.all_discount_product_ids.filter(product=>!removed.has(product.id));
+      for(const id of removed)cache.delete(id);
+    }
+    for(const product of products){
+      product[inverse]=[];product.getCacheMap(inverse).clear();
+    }
+  }
   function prune() {
     if(!service?.models?.['product.product'])return;
     const products=service.models['product.product'];const all=products.getAll();
-    if(all.length<=state.productLimit)return;
-    const protectedIds=new Set([...visibleIds,...recentBarcodeIds]);
+    // Reserved loyalty products must not consume the ordinary catalog cache.
+    const cacheLimit=state.productLimit+loyaltyProductIds.size;
+    state.cacheLimit=cacheLimit;
+    state.productsInMemory=all.length;
+    if(all.length<=cacheLimit)return;
+    const protectedIds=new Set([...visibleIds,...recentBarcodeIds,...loyaltyProductIds]);
     for(const line of service.models['pos.order.line'].getAll())if(line.product_id)protectedIds.add(line.product_id.id);
     for(const id of service.models['pos.session'].getFirst()?.raw._pos_special_products_ids||[])protectedIds.add(id);
     for(const key of ['tip_product_id','down_payment_product_id'])if(store?.config?.[key])protectedIds.add(store.config[key].id);
@@ -182,10 +231,10 @@
         }
       }
     }
+    const evicted=all.filter(product=>!protectedIds.has(product.id)).slice(0,Math.max(0,all.length-cacheLimit));
+    if(service.models['loyalty.reward'])detachRewardProducts(evicted,service.models['loyalty.reward'].getAll(),products.modelFields);
     let remaining=all.length;
-    for(const product of all){
-      if(remaining<=state.productLimit)break;
-      if(protectedIds.has(product.id))continue;
+    for(const product of evicted){
       const id=product.id;
       products.delete(product,{silent:true});delete product.baseData[id];
       if(store?.mainProductVariant)delete store.mainProductVariant[id];
@@ -204,6 +253,33 @@
   function patch(name,exports,require) {
     if(!Number.isSafeInteger(odoo.pos_session_id)||odoo.pos_session_id<=0)return;
     if(patched.has(name))return;patched.add(name);
+    if(name==='@pos_loyalty/overrides/models/pos_store'){
+      const proto=require('@point_of_sale/app/store/pos_store').PosStore.prototype;
+      const {Domain}=require('@web/core/domain');
+      const computeAll=proto.computeDiscountProductIdsForAllRewards;
+      const computeOne=proto.compute_discount_product_ids;
+      let serialized;
+      proto.computeDiscountProductIdsForAllRewards=function(...args){
+        const previous=serialized;serialized=new Map();
+        try{return computeAll.apply(this,args);}finally{serialized=previous;}
+      };
+      proto.compute_discount_product_ids=function(reward,products){
+        try{
+          const expression=JSON.parse(reward.reward_product_domain);
+          if(!expression)return;
+          const domain=new Domain(expression);
+          const matches=Array.isArray(expression)&&expression.length===0?products:products.filter(product=>{
+            let data=serialized?.get(product.id);
+            if(!data){data=product.serialize();serialized?.set(product.id,data);}
+            return domain.contains(data);
+          });
+          reward.update({all_discount_product_ids:[['link',...matches]]});
+        }catch(error){
+          // Preserve native handling of invalid domains, including its dialog.
+          return computeOne.call(this,reward,products);
+        }
+      };
+    }
     if(name==='@point_of_sale/app/models/data_service'){
       const proto=exports.PosData.prototype;
       proto.loadInitialData=bootstrap;
@@ -349,7 +425,7 @@
   }
 
   state.inspect=()=>({stage:state.stage,products:service?.models?.['product.product']?.getAll().length,rules:service?.models?.['product.pricelist.item']?.getAll().length,orders:service?.models?.['pos.order']?.getAll().length,heap:performance.memory?.usedJSHeapSize});
-  const names=new Set(['@point_of_sale/app/models/data_service','@point_of_sale/app/store/pos_store','@point_of_sale/app/screens/product_screen/product_screen']);
+  const names=new Set(['@point_of_sale/app/models/data_service','@point_of_sale/app/store/pos_store','@point_of_sale/app/screens/product_screen/product_screen','@pos_loyalty/overrides/models/pos_store']);
   function intercept(object){
     let define=object.define;
     const wrap=fn=>function(name,deps,factory,...rest){

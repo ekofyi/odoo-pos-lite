@@ -1,12 +1,15 @@
-# Odoo POS Lite v0.3.2 — Preview
+# Odoo POS Lite v0.3.3 — Preview
 
-- Default-on persistent toggle with a minimal popup, local Odoo assets, and developer credit.
-- Paged product loading, server-side search counts, page numbers, and direct page navigation.
-- Dynamic register/session detection on `/pos/ui` and `/pos/web` across HTTP/HTTPS domains.
-- Odoo 18 bootstrap checks and bounded catalog/dependency reads.
+Fixes the blank POS startup on the inspected Cermart Odoo 18 production installation, which has the `pos_loyalty` order-line contract absent from the dev snapshot.
 
-Download **odoo-pos-lite-v0.3.2.zip**, extract it, and select its **extension** folder using **Load unpacked** in `chrome://extensions` with Developer mode enabled. When updating an unpacked installation, replace the files, reload the extension, and reload the POS page.
+- Preserves native loyalty programs, rules, and rewards, with dependency products protected from cache eviction.
+- Reads loyalty cards on demand instead of requesting all customer cards at startup.
+- Keeps metadata checks and bounded product reads; rule membership lists do not expand the entire catalog.
+- Reduces repeated reward processing and batches cache eviction; reserves catalog cache separately from loyalty dependencies.
+- Retains persistent ON/OFF, dynamic registers, pagination, and cross-domain POS detection.
 
-This is a preview. Cross-domain detection does not guarantee compatibility with every Odoo installation. Formula taxes, configurable product variants, parent-company configurations, and currency conversion still require additional adapters. Full transaction behavior and million-record datasets have not been validated.
+Extract **odoo-pos-lite-v0.3.3.zip** and load its **extension** folder through `chrome://extensions`. For an existing unpacked install, replace the files, reload the extension, then reload POS.
 
-Validation: adapter, toggle, and pagination checks pass. Chrome MV3 tests use isolated local fixtures on two HTTPS domains and an HTTP POS path; no live transactions are sent.
+Validation: production config 60 bootstrap and actual MV3 startup reached **Unlock Register** with no observed JavaScript error. Adapter, toggle, pagination, and Chrome MV3 local-fixture checks pass. Production pagination diagnostics improved from about 3.5 seconds to 0.87–1.01 seconds across five page transitions after applying the source functions to the live tab. Full product-screen validation after reinstall and transaction validation remain pending. Loyalty dependency products can exceed the 200-product cache target (751 initial products observed, including 60 catalog products).
+
+This remains a preview. Formula taxes, configurable variants, parent-company configurations, currency conversion, full transaction behavior, and million-record datasets are not validated.
