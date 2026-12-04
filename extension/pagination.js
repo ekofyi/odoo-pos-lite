@@ -29,15 +29,20 @@
     const root = el('nav', 'pos-lite-pagination'); root.setAttribute('aria-label', 'Halaman produk');
     const summary = el('span', 'pl-summary'); summary.setAttribute('aria-live', 'polite');
     const controls = el('div', 'pl-controls'), numbers = el('div', 'pl-numbers');
+    const currentPage = el('span', 'pl-current-page');
     const button = (text, label, action) => {
       const node = el('button', 'pl-button', text); node.type = 'button';
       node.title = label; node.setAttribute('aria-label', label); node.onclick = action; return node;
     };
     const first = button('«', 'Halaman pertama', () => go(0));
-    const previous = button('‹', 'Sebelumnya', () => go('previous'));
-    const next = button('›', 'Berikutnya', () => go('next'));
+    first.classList.add('pl-edge');
+    const previous = button('‹ Sebelumnya', 'Sebelumnya', () => go('previous'));
+    previous.classList.add('pl-previous');
+    const next = button('Berikutnya ›', 'Berikutnya', () => go('next'));
+    next.classList.add('pl-next');
     const last = button('»', 'Halaman terakhir', () => go('last'));
-    controls.append(first, previous, numbers, next, last);
+    last.classList.add('pl-edge');
+    controls.append(first, previous, numbers, currentPage, next, last);
     const form = el('form', 'pl-jump'), label = el('label', '', 'Ke halaman');
     const input = el('input'); input.type = 'number'; input.min = '1'; input.step = '1'; input.required = true;
     input.setAttribute('aria-label', 'Nomor halaman'); input.inputMode = 'numeric';
@@ -50,13 +55,17 @@
     };
     // Keep page input's Enter key away from the POS product search handler.
     form.onkeydown = event => event.stopPropagation();
-    root.append(summary, controls, form);
+    const meta = el('div', 'pl-meta'); meta.append(summary, form);
+    root.append(controls, meta);
     function update(state, size) {
       const count = state.total === null ? null : pages(state.total, size);
       const empty = count === 0, busy = state.busy || count === null;
       root.setAttribute('aria-busy', String(state.busy));
       summary.textContent = state.total === null ? 'Menghitung produk…' : empty ? 'Tidak ada produk' :
         `${(state.page * size + 1).toLocaleString('id-ID')}–${Math.min((state.page + 1) * size, state.total).toLocaleString('id-ID')} dari ${state.total.toLocaleString('id-ID')} produk · Halaman ${state.page + 1} / ${count.toLocaleString('id-ID')}`;
+      summary.title = summary.textContent;
+      currentPage.textContent = count === null ? '…' : `${empty ? 0 : (state.page + 1).toLocaleString('id-ID')} / ${count.toLocaleString('id-ID')}`;
+      currentPage.setAttribute('aria-label', count === null ? 'Menghitung halaman' : `Halaman ${empty ? 0 : state.page + 1} dari ${count}`);
       first.disabled = previous.disabled = busy || empty || state.page === 0;
       next.disabled = last.disabled = busy || empty || state.page >= count - 1;
       input.disabled = submit.disabled = busy || empty;
