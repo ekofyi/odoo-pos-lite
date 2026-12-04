@@ -9,3 +9,10 @@ node_modules/
 *.zip
 
 artifacts/pos-network.jsonl
+
+# Local investigation tools and notes
+/tools/
+/artifacts/
+/AGENTS.md
+/AI_KNOWLEDGE.md
+/ANALYSIS.md

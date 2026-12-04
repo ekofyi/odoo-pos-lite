@@ -6,7 +6,7 @@ Ekstensi Chrome untuk memuat katalog Odoo POS secara bertahap, sehingga browser 
 
 - **Pemuatan bertahap:** 60 produk per halaman, dengan cache produk terbatas.
 - **Pencarian dan kategori:** memakai katalog lokal setelah sinkronisasi lengkap, dengan fallback server.
-- **Pagination:** nomor halaman, jumlah hasil, navigasi pertama/terakhir, dan lompat ke halaman tertentu.
+- **Pagination responsif:** tombol Berikutnya yang jelas, tinggi navigasi stabil hingga halaman tiga digit, nomor halaman pada panel lebar, dan indikator ringkas pada panel sempit. Lompat halaman tetap tersedia.
 - **Toggle ON/OFF:** aktif secara default dan menyimpan pilihan setelah Chrome ditutup.
 - **Katalog lokal:** seluruh produk register dan aturan harga disimpan bertahap di IndexedDB. Pagination, pencarian, dan scan memakai disk setelah status **Katalog lokal siap**; produk di memori tetap dibatasi.
 - **Register dinamis:** mengikuti konfigurasi register dan sesi POS yang sedang dibuka.
@@ -41,7 +41,7 @@ Untuk memperbarui, ganti file ekstensi dengan versi terbaru, klik **Reload** pad
 
 ## Kompatibilitas
 
-Versi **0.5.2 masih preview** dan menggunakan adapter Odoo 18, termasuk kontrak `pos_loyalty` yang diperiksa pada produksi Cermart. Deteksi lintas domain tidak menjamin dukungan untuk semua versi Odoo atau modul kustom.
+Versi **0.5.3 masih preview** dan menggunakan adapter Odoo 18, termasuk kontrak modul standar `pos_loyalty` yang dikenali adapter. Deteksi lintas domain tidak menjamin dukungan untuk semua versi Odoo atau modul kustom.
 
 - Katalog lokal lengkap tersedia setelah sinkronisasi berhasil; ini belum menyediakan seluruh alur POS offline.
 - Varian produk, pajak formula, perusahaan berinduk, dan konversi mata uang belum didukung.
@@ -51,9 +51,3 @@ Versi **0.5.2 masih preview** dan menggunakan adapter Odoo 18, termasuk kontrak 
 - Produk hadiah/diskon/trigger loyalty dipertahankan dalam memori; produk tersebut mendapat ruang di luar target cache katalog 200 produk. Kartu loyalty dibaca sesuai kebutuhan, bukan seluruh kartu saat startup.
 
 Uji kesesuaian harga, pajak, dan alur transaksi pada lingkungan pengujian sebelum digunakan untuk operasional.
-
-## Analisis produksi lokal
-
-Jalankan `node tools/production-browser.mjs` untuk membuka Playwright dengan ekstensi lokal dan profil login persisten di `.auth/cermart-production/`. Login dilakukan sendiri di browser. Profil diabaikan Git dan digunakan kembali sampai sesi server kedaluwarsa. Jangan membagikan folder `.auth`.
-
-Perintah JSON melalui stdin: `{"action":"tabs"}`, `{"action":"inspect"}`, `{"action":"goto","path":"/odoo/point-of-sale"}`, `{"action":"reload"}`, dan `{"action":"close"}`. Membuka URL register hanya untuk sesi POS yang sudah aktif; Odoo dapat membuat sesi bila belum ada. Lokasi Playwright/Chromium dapat diatur lewat `PLAYWRIGHT_MODULE` dan `CHROMIUM_EXECUTABLE`.
