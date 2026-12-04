@@ -9,7 +9,7 @@ Ekstensi Chrome untuk memuat katalog Odoo POS secara bertahap, sehingga browser 
 - **Pagination:** nomor halaman, jumlah hasil, navigasi pertama/terakhir, dan lompat ke halaman tertentu.
 - **Toggle ON/OFF:** aktif secara default dan menyimpan pilihan setelah Chrome ditutup.
 - **Register dinamis:** mengikuti konfigurasi register dan sesi POS yang sedang dibuka.
-- **Deteksi halaman POS:** mengenali `/pos/ui` dan `/pos/web` pada domain HTTP/HTTPS.
+- **Deteksi halaman POS:** mengenali endpoint `/pos/ui` dan `/pos/web` pada domain HTTP/HTTPS apa pun, termasuk saat dipasang di balik prefix reverse proxy.
 
 ## Pemasangan
 

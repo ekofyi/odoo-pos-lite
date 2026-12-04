@@ -1,7 +1,10 @@
 /* Odoo 18 adapter preview. RPCs use the current user's normal Odoo permissions. */
 (() => {
   'use strict';
-  if (!/^\/pos\/(ui|web)\/?$/.test(location.pathname) || globalThis.__POS_LITE__) return;
+  // The POS endpoint may be mounted below a reverse-proxy/database prefix.
+  // Detect the endpoint path itself; do not couple activation to a hostname
+  // or to the path being rooted at '/'.
+  if (!/(?:^|\/)pos\/(?:ui|web)\/?$/.test(location.pathname) || globalThis.__POS_LITE__) return;
   const schema = globalThis.__POS_LITE_SCHEMA__;
   const state = globalThis.__POS_LITE__ = {version:'0.3.2',stage:'installing',requests:[],productLimit:200,pageSize:60};
   const bootstrapModels = ['pos.session','pos.config','pos.order','pos.order.line','pos.pack.operation.lot','pos.payment','pos.payment.method','pos.printer','pos.bill','res.company','account.tax','account.tax.group','res.users','hr.employee','decimal.precision','uom.uom','uom.category','res.country','res.country.state','res.lang','stock.picking.type','res.currency','pos.note','ir.ui.view','ir.module.module','account.cash.rounding','account.fiscal.position','account.fiscal.position.tax'];
