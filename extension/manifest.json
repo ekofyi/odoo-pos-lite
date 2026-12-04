@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "Cermat POS Lite — Preview",
+  "version": "0.2.0",
+  "description": "Loads the inspected Cermat POS catalog in small pages using existing Odoo read APIs.",
+  "content_scripts": [{
+    "matches": ["https://cermat-dev.run-odoo.com/pos/ui*"],
+    "js": ["schema.js", "pos-lite.js"],
+    "run_at": "document_start",
+    "world": "MAIN"
+  }]
+}

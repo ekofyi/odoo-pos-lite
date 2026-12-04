@@ -1,0 +1,9 @@
+# Local authentication and raw diagnostic artifacts
+.browser-profile/
+.auth/
+storage-state*.json
+*.har
+artifacts/raw/
+node_modules/
+
+artifacts/pos-network.jsonl
