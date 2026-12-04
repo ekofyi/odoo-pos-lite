@@ -6,8 +6,11 @@
     const size=200,status={stage:'syncing',products:0,total:0,downloaded:0,model:'product.product'};
     const update=values=>{Object.assign(status,values);onProgress({...status});};
     const checkActive=()=>{if(!active())throw Error('Sinkronisasi dibatalkan karena halaman/konteks berubah');};
-    const read=async(model,filter,names)=>{
+    const waitForIdle=async()=>{
       checkActive();while(idle()){await pause(100);checkActive();}
+    };
+    const read=async(model,filter,names)=>{
+      await waitForIdle();
       const rows=await orm.silent.searchRead(model,filter,names,{limit:size,order:'id asc',load:false,context:{...context,bin_size:true,display_default_code:false,active_test:false}});
       checkActive();
       if(rows.length>size)throw Error('Server mengembalikan batch melebihi batas');
@@ -44,6 +47,7 @@
       const signature=await fingerprint();
       if(guard.value&&guard.value!==signature){guard.changed=true;throw Error('Pengaturan pajak/kategori/loyalty berubah; muat ulang POS');}
       guard.value=signature;
+      await waitForIdle();
       update({total:await orm.silent.call('product.product','search_count',[domain],{context})});
       await stream('product.product',domain,['id','write_date','product_tmpl_id'],async summaries=>{
         const templates=await read('product.template',[['id','in',[...new Set(summaries.map(row=>row.product_tmpl_id))]]],['id','write_date']);

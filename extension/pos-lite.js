@@ -15,6 +15,7 @@
   let service, store, rpcContext={}, catalogCategoryIds, catalogCache;
   let currentContext=()=>rpcContext, database;
   let diskCatalog, catalogContext, Domain, lastInteraction=0, syncStopped=false,catalogBlocked=false;
+  let orderSyncs=0;
   const countCache=new Map();
   let refreshCatalogView;
   const localReady=()=>!catalogBlocked&&diskCatalog?.ready()&&catalogContext===canonical(currentContext());
@@ -75,7 +76,7 @@
             await diskCatalog.reload();
             await globalThis.__POS_LITE_CATALOG_SYNC__.refresh({catalog:diskCatalog,orm:service.orm,domain,fields,initial,context:rpcContext,guard,pricelistIds:initial['product.pricelist'].map(row=>row.id),normalize:rows=>{
               for(const row of rows){if(row.attribute_line_ids?.length||row.product_template_variant_value_ids?.length)throw Error('Katalog lokal belum mendukung varian yang dapat dikonfigurasi');row.image_128=Boolean(row.image_128);}
-            },active:()=>!syncStopped&&catalogContext===canonical(currentContext()),idle:()=>Date.now()-lastInteraction<400,onProgress:value=>{state.catalog=value;if(value.stage==='reload')catalogBlocked=true;}});
+            },active:()=>!syncStopped&&catalogContext===canonical(currentContext()),idle:()=>orderSyncs>0||Date.now()-lastInteraction<400,onProgress:value=>{state.catalog=value;if(value.stage==='reload')catalogBlocked=true;}});
             countCache.clear();priceFresh.clear();refreshCatalogView?.();
           };
           if(globalThis.navigator?.locks){
@@ -393,6 +394,13 @@
       // indicator and use silent RPCs for background catalog requests.
       const execute=proto.execute;
       proto.execute=async function(params){
+        // Stop new background catalog RPCs while the native transaction call
+        // is pending. Preserve its arguments, result and error handling.
+        if(params.type==='call'&&params.model==='pos.order'&&params.method==='sync_from_ui'){
+          orderSyncs++;
+          try{return await execute.call(this,params);}
+          finally{orderSyncs--;}
+        }
         if(params.type!=='search_read'||params.model!=='product.product')return execute.call(this,params);
         const options=params.options||{};
         const limit=Math.min(options.limit||state.pageSize,100);
