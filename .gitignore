@@ -5,5 +5,7 @@ storage-state*.json
 *.har
 artifacts/raw/
 node_modules/
+.DS_Store
+*.zip
 
 artifacts/pos-network.jsonl
