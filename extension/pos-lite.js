@@ -7,15 +7,15 @@
   if (!/(?:^|\/)pos\/(?:ui|web)\/?$/.test(location.pathname) || globalThis.__POS_LITE__) return;
   let schema = globalThis.__POS_LITE_SCHEMA__;
   const loyaltySchema = globalThis.__POS_LITE_LOYALTY_SCHEMA__;
-  const state = globalThis.__POS_LITE__ = {version:'0.5.7',stage:'installing',requests:[],productLimit:200,pageSize:60};
+  const state = globalThis.__POS_LITE__ = {version:'0.5.8',stage:'installing',requests:[],productLimit:200,pageSize:60};
   const bootstrapModels = ['pos.session','pos.config','pos.order','pos.order.line','pos.pack.operation.lot','pos.payment','pos.payment.method','pos.printer','pos.bill','res.company','account.tax','account.tax.group','res.users','hr.employee','decimal.precision','uom.uom','uom.category','res.country','res.country.state','res.lang','stock.picking.type','res.currency','pos.note','ir.ui.view','ir.module.module','account.cash.rounding','account.fiscal.position','account.fiscal.position.tax'];
   const referenceModels = ['pos.category','product.category'];
-  const MAX_REFS = 5000, MAX_OPERATION_RECORDS = 1500, MAX_FINALIZED_ORDERS = 5;
+  const MAX_REFS = 5000, MAX_OPERATION_RECORDS = 1500, MAX_FINALIZED_ORDERS = 5, PRUNE_HYSTERESIS = 40;
   const patched = new Set();
   let service, store, rpcContext={}, catalogCategoryIds, catalogCache;
   let currentContext=()=>rpcContext, database;
   let diskCatalog, catalogContext, Domain, lastInteraction=0, syncStopped=false,catalogBlocked=false;
-  let orderSyncs=0;
+  let orderSyncs=0, suppressPriceCache=false, priceRebuildCount=0, rebuildPrices=null;
   const countCache=new Map();
   let refreshCatalogView;
   const localReady=()=>!catalogBlocked&&diskCatalog?.ready()&&catalogContext===canonical(currentContext());
@@ -91,7 +91,7 @@
             await globalThis.__POS_LITE_CATALOG_SYNC__.refresh({catalog:diskCatalog,orm:service.orm,domain,fields,initial,context:rpcContext,guard,pricelistIds:initial['product.pricelist'].map(row=>row.id),normalize:rows=>{
               for(const row of rows){if(row.attribute_line_ids?.length||row.product_template_variant_value_ids?.length)throw Error('Katalog lokal belum mendukung varian yang dapat dikonfigurasi');row.image_128=Boolean(row.image_128);}
             },active:()=>!syncStopped&&catalogContext===canonical(currentContext()),idle:()=>orderSyncs>0||Date.now()-lastInteraction<400,onProgress:value=>{state.catalog=value;if(value.stage==='reload')catalogBlocked=true;}});
-            countCache.clear();priceFresh.clear();hydratedGen.clear();refreshCatalogView?.();
+            countCache.clear();priceFresh.clear();hydratedGen.clear();hydratedPackGen.clear();refreshCatalogView?.();
           };
           if(globalThis.navigator?.locks){
             state.catalog={...state.catalog,stage:'waiting'};
@@ -109,23 +109,43 @@
   const priceFresh=new Map();
   const productFresh=new Map();
   const hydratedGen=new Map();
-  function markHydrated(products,generation){
-    for(const product of products||[]){
-      if(!product||typeof product.id!=='number')continue;
-      if(generation){hydratedGen.delete(product.id);hydratedGen.set(product.id,generation);}
-      else hydratedGen.delete(product.id);
+  const hydratedPackGen=new Map();
+  function markHydratedMap(map,records,generation){
+    for(const rec of records||[]){
+      if(!rec||typeof rec.id!=='number')continue;
+      if(generation){map.delete(rec.id);map.set(rec.id,generation);}
+      else map.delete(rec.id);
     }
-    while(hydratedGen.size>2000)hydratedGen.delete(hydratedGen.keys().next().value);
+    while(map.size>2000)map.delete(map.keys().next().value);
   }
+  const markHydrated=(products,generation)=>markHydratedMap(hydratedGen,products,generation);
+  const markHydratedPack=(packs,generation)=>markHydratedMap(hydratedPackGen,packs,generation);
   const productKey=id=>canonical([id,currentContext()]);
   function markProducts(rows,time=Date.now()){
     for(const row of rows)productFresh.set(productKey(row.id),time);
     while(productFresh.size>2000)productFresh.delete(productFresh.keys().next().value);
   }
+  const parseDate=Date.parse;
+  function ruleTransitionAt(rules,now){
+    if(typeof parseDate!=='function')return Infinity;
+    let next=Infinity;
+    for(const rule of rules||[]){
+      for(const [raw,offset] of [[rule.date_start,0],[rule.date_end,1]]){
+        if(!raw||typeof raw!=='string')continue;
+        const utcStr=raw.includes('T')?raw:raw.replace(' ','T')+'Z';
+        for(const base of [parseDate(utcStr),parseDate(raw)]){
+          const ts=base+offset;
+          if(Number.isFinite(ts)&&ts>now&&ts<next)next=ts;
+        }
+      }
+    }
+    return next;
+  }
   const priceKey=(product,ids)=>canonical([product.id,product.raw?.write_date,ids,currentContext(),localReady()?diskCatalog.info().generation:null]);
   function markPrices(products,ids,rules,time=Date.now()){
     const ruleIds=(rules||[]).map(rule=>rule.id);
-    for(const product of products)priceFresh.set(priceKey(product,ids),{time,ruleIds});
+    const nextTransitionAt=ruleTransitionAt(rules,time);
+    for(const product of products)priceFresh.set(priceKey(product,ids),{time,ruleIds,productId:product.id,nextTransitionAt});
     while(priceFresh.size>2000)priceFresh.delete(priceFresh.keys().next().value);
   }
   let work=Promise.resolve();
@@ -176,12 +196,32 @@
     }
   }
   const canonical=value=>JSON.stringify(value,(_,v)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.entries(v).sort(([a],[b])=>a.localeCompare(b))):v);
+  async function readPricelistRules(orm,products,pricelistIds){
+    if(localReady()&&diskCatalog.hasModel('product.pricelist.item')&&typeof diskCatalog.pricelistItems==='function'){
+      const started=performance.now();
+      try{
+        const rows=await diskCatalog.pricelistItems({
+          productIds:products.map(p=>p.id),
+          templateIds:products.map(p=>p.product_tmpl_id),
+          pricelistIds,
+        });
+        if(rows!==null){
+          if(rows.length>MAX_REFS)fail('Reference model product.pricelist.item exceeds preview limit; no full-load fallback.');
+          rows.sort((a,b)=>String(a.applied_on).localeCompare(String(b.applied_on))||b.min_quantity-a.min_quantity||(b.categ_id||0)-(a.categ_id||0)||b.id-a.id);
+          state.requests.push({model:'product.pricelist.item',rows:rows.length,ms:Math.round(performance.now()-started)});
+          if(state.requests.length>100)state.requests.shift();
+          return rows;
+        }
+      }catch(error){state.catalog={...state.catalog,stage:'error',error:String(error)};}
+    }
+    return readAllSmall(orm,'product.pricelist.item',priceDomain(products,pricelistIds));
+  }
   async function loadPrices(products,pricelistIds,orm,has){
     const data={};const done=new Set();let pending=pricelistIds;
     while(pending.length){
       if(done.size+pending.length>100)fail('Pricelist dependency limit exceeded.');
       for(const id of pending)done.add(id);
-      const rules=await readAllSmall(orm,'product.pricelist.item',priceDomain(products,pending));
+      const rules=await readPricelistRules(orm,products,pending);
       const resolved=await resolve({'product.pricelist.item':rules},(m,id)=>has(m,id)||data[m]?.some(r=>r.id===id),orm);
       for(const[m,rows]of Object.entries(resolved)){
         data[m]??=[];for(const row of rows)if(!data[m].some(r=>r.id===row.id))data[m].push(row);
@@ -391,6 +431,9 @@
     }
   }
   function prune() {
+    pruneWithHysteresis(0);
+  }
+  function pruneWithHysteresis(hysteresis=0) {
     pruneFinalizedOrders();
     if(!service?.models?.['product.product'])return;
     const products=service.models['product.product'];const all=products.getAll();
@@ -398,7 +441,7 @@
     const cacheLimit=state.productLimit+loyaltyProductIds.size;
     state.cacheLimit=cacheLimit;
     state.productsInMemory=all.length;
-    if(all.length<=cacheLimit)return;
+    if(all.length<=cacheLimit+hysteresis)return;
     const protectedIds=new Set([...visibleIds,...recentBarcodeIds,...loyaltyProductIds]);
     for(const line of service.models['pos.order.line'].getAll())if(line.product_id)protectedIds.add(line.product_id.id);
     for(const id of service.models['pos.session'].getFirst()?.raw._pos_special_products_ids||[])protectedIds.add(id);
@@ -417,7 +460,7 @@
     if(service.models['loyalty.reward'])detachRewardProducts(evicted,service.models['loyalty.reward'].getAll(),products.modelFields);
     const evictedIds=new Set(evicted.map(product=>product.id));
     for(const id of evictedIds)hydratedGen.delete(id);
-    for(const key of priceFresh.keys())if(evictedIds.has(JSON.parse(key)[0]))priceFresh.delete(key);
+    for(const [key,entry] of priceFresh)if(evictedIds.has(entry.productId))priceFresh.delete(key);
     let remaining=all.length;
     for(const product of evicted){
       const id=product.id;
@@ -443,23 +486,32 @@
       const {Domain}=require('@web/core/domain');
       const computeAll=proto.computeDiscountProductIdsForAllRewards;
       const computeOne=proto.compute_discount_product_ids;
+      const rewardDomainCache=new Map();
       let serialized;
       proto.computeDiscountProductIdsForAllRewards=function(...args){
         const previous=serialized;serialized=new Map();
         try{return computeAll.apply(this,args);}finally{serialized=previous;}
       };
       proto.compute_discount_product_ids=function(reward,products){
+        const raw=reward.reward_product_domain;
+        if(!raw||raw==='null')return;
         try{
-          const expression=JSON.parse(reward.reward_product_domain);
-          if(!expression)return;
-          const domain=new Domain(expression);
-          const matches=Array.isArray(expression)&&expression.length===0?products:products.filter(product=>{
+          let compiled=rewardDomainCache.get(raw);
+          if(compiled===undefined){
+            const expression=JSON.parse(raw);
+            if(!expression){if(rewardDomainCache.size<1000)rewardDomainCache.set(raw,null);return;}
+            compiled=Array.isArray(expression)&&expression.length===0?true:new Domain(expression);
+            if(rewardDomainCache.size<1000)rewardDomainCache.set(raw,compiled);
+          }
+          if(compiled===null)return;
+          const matches=compiled===true?products:products.filter(product=>{
             let data=serialized?.get(product.id);
             if(!data){data=product.serialize();serialized?.set(product.id,data);}
-            return domain.contains(data);
+            return compiled.contains(data);
           });
-          reward.update({all_discount_product_ids:[['link',...matches]]});
+          if(matches.length)reward.update({all_discount_product_ids:[['link',...matches]]});
         }catch(error){
+          rewardDomainCache.delete(raw);
           // Preserve native handling of invalid domains, including its dialog.
           return computeOne.call(this,reward,products);
         }
@@ -523,13 +575,16 @@
           if(local){
             normalizeProducts(local['product.product']);markProducts(local['product.product']);
             const loaded=this.models.loadData(await this.missingRecursive(local),[],true);
-            markHydrated(loaded['product.product'],localReady()&&diskCatalog.info().generation===localGen?localGen:null);
+            const activeGen=localReady()&&diskCatalog.info().generation===localGen?localGen:null;
+            markHydrated(loaded['product.product'],activeGen);
+            markHydratedPack(loaded['product.packaging'],activeGen);
             return loaded;
           }
         }
         if(!catalogCache){
           const result=await callRelated.call(this,model,method,args,...rest);
           markHydrated(result?.['product.product'],null);
+          markHydratedPack(result?.['product.packaging'],null);
           return result;
         }
         const key=canonical(['barcode',args,rest,currentContext(),localReady()?diskCatalog.info().generation:null]);
@@ -539,11 +594,13 @@
           const resolved=await this.missingRecursive(cached.data);
           const loaded=this.models.loadData(resolved,[],true);
           markHydrated(loaded['product.product'],null);
+          markHydratedPack(loaded['product.packaging'],null);
           return loaded;
         }
         const result=await callRelated.call(this,model,method,args,...rest);
         markProducts((result?.['product.product']||[]).map(row=>row.raw));
         markHydrated(result?.['product.product'],null);
+        markHydratedPack(result?.['product.packaging'],null);
         // Cache only the server-authorized barcode result and catalog models.
         // Raw records are cloned by the cache before Odoo can mutate them.
         if(result?.['product.product']?.length&&Object.keys(result).every(name=>catalogModels.has(name))){
@@ -584,13 +641,13 @@
         return originalAdd.call(this,vals,...args);
       };
       const computePrices=proto.computeProductPricelistCache;
-      let suppressPriceCache=false;
       const appliedOrder=row=>row.applied_on||(row.product_id?'0_product_variant':row.product_tmpl_id?'1_product':row.categ_id?'2_product_category':'3_global');
       const sortRules=rules=>rules.sort((a,b)=>String(appliedOrder(a.raw)).localeCompare(String(appliedOrder(b.raw)))||(b.raw.min_quantity||0)-(a.raw.min_quantity||0)||(b.raw.categ_id||0)-(a.raw.categ_id||0)||b.id-a.id);
-      const rebuildPrices=(pos,targetProducts)=>{
+      rebuildPrices=(pos,targetProducts)=>{
         const productModel=pos.models['product.product'],getAllProducts=productModel.getAll;
         const products=targetProducts??getAllProducts.call(productModel);
         if(!products.length)return;
+        priceRebuildCount++;
         // Native Odoo merges new rules into this cache. Rebuild affected products
         // so removed, expired and reordered rules cannot continue determining the price.
         for(const product of products)product.cachedPricelistRules={};
@@ -636,21 +693,42 @@
       const priceLoads=new Map();
       proto._loadMissingPricelistItems=async function(products){
         const ids=this.models['product.pricelist'].getAll().map(p=>p.id);
-        const valid=products.filter(p=>{
-          if(typeof p.id!=='number')return false;
+        const isLocalPrice=localReady()&&diskCatalog.hasModel('product.pricelist.item');
+        const now=Date.now();
+        const valid=[],datedRebuild=[];
+        for(const p of products){
+          if(typeof p.id!=='number')continue;
           const fresh=priceFresh.get(priceKey(p,ids));
-          return !fresh||Date.now()-fresh.time>=PRICE_TTL||fresh.ruleIds.some(id=>!this.models['product.pricelist.item'].get(id));
-        });if(!valid.length)return;
+          if(!fresh||(!isLocalPrice&&now-fresh.time>=PRICE_TTL)||fresh.ruleIds.some(id=>!this.models['product.pricelist.item'].get(id))){
+            valid.push(p);
+          }else if(isLocalPrice&&now>=fresh.nextTransitionAt){
+            datedRebuild.push({product:p,fresh});
+          }
+        }
+        if(datedRebuild.length){
+          rebuildPrices(this,datedRebuild.map(entry=>entry.product));
+          for(const {fresh} of datedRebuild){
+            const rows=fresh.ruleIds.map(id=>this.models['product.pricelist.item'].get(id)?.raw).filter(Boolean);
+            fresh.nextTransitionAt=ruleTransitionAt(rows,now);
+          }
+        }
+        if(!valid.length)return;
         const raw=valid.map(p=>p.raw);
         const key=canonical(valid.map(product=>priceKey(product,ids)).sort());
         if(priceLoads.has(key))return priceLoads.get(key);
         const pending=(async()=>{
-        const cacheKey=canonical(['prices',valid.map(product=>priceKey(product,ids)).sort(),localReady()?diskCatalog.info().generation:null]);
-        const cached=await catalogCache?.get(cacheKey);
         const has=(m,id)=>Boolean(this.models[m]?.get(id));
-        const dependencies=cached?await resolve(cached.data,has,this.data.orm):await loadPrices(raw,ids,this.data.orm,has);
-        const time=cached?.time??Date.now();
-        if(!cached)await catalogCache?.put(cacheKey,{data:dependencies,time});
+        let dependencies,time;
+        if(isLocalPrice){
+          dependencies=await loadPrices(raw,ids,this.data.orm,has);
+          time=Date.now();
+        }else{
+          const cacheKey=canonical(['prices',valid.map(product=>priceKey(product,ids)).sort(),localReady()?diskCatalog.info().generation:null]);
+          const cached=await catalogCache?.get(cacheKey);
+          dependencies=cached?await resolve(cached.data,has,this.data.orm):await loadPrices(raw,ids,this.data.orm,has);
+          time=cached?.time??Date.now();
+          if(!cached)await catalogCache?.put(cacheKey,{data:dependencies,time});
+        }
         // Refresh replaces the relevant rule set, including deleted rules.
         const nextRules=dependencies['product.pricelist.item']||[];
         const nextIds=new Set(nextRules.map(rule=>rule.id));
@@ -692,16 +770,31 @@
       const barcode=proto._getProductByBarcode;
       proto._getProductByBarcode=async function(...args){
         const code=args[0];
-        const local=this.pos.models['product.product'].getBy('barcode',code.base_code)||this.pos.models['product.packaging'].getBy('barcode',code.base_code)?.product_id;
-        let product;
-        if(localReady()||local&&Date.now()-(productFresh.get(productKey(local.id))||0)>=PRICE_TTL){
-          const result=await this.pos.data.callRelated('pos.session','find_product_by_barcode',[odoo.pos_session_id,code.base_code,this.pos.config.id]);
-          await this.pos.processProductAttributes();product=result?.['product.product']?.[0];
+        lastInteraction=Date.now();
+        const localProd=this.pos.models['product.product'].getBy('barcode',code.base_code);
+        const localPack=localProd?null:this.pos.models['product.packaging'].getBy('barcode',code.base_code);
+        const local=localProd||(localPack?.product_id&&this.pos.models['product.product'].get(localPack.product_id.id));
+        const localGen=localReady()&&localContext()?diskCatalog.info().generation:null;
+        const warmHit=Boolean(local&&localGen&&hydratedGen.get(local.id)===localGen&&(!localPack||hydratedPackGen.get(localPack.id)===localGen));
+        let product,suppressed=false,beforeRebuilds=priceRebuildCount;
+        if(warmHit){
+          product=local;
+        }else if(localReady()||local&&Date.now()-(productFresh.get(productKey(local.id))||0)>=PRICE_TTL){
+          suppressed=true;suppressPriceCache=true;
+          let result;
+          try{
+            result=await this.pos.data.callRelated('pos.session','find_product_by_barcode',[odoo.pos_session_id,code.base_code,this.pos.config.id]);
+          }finally{suppressPriceCache=false;}
+          product=result?.['product.product']?.[0];
+          if(product?.product_template_variant_value_ids?.length)await this.pos.processProductAttributes();
         }else product=await barcode.apply(this,args);
         if(product){
           normalizeProducts([product.raw]);
-          recentBarcodeIds.clear();recentBarcodeIds.add(product.id);
-          await this.pos._loadMissingPricelistItems([product]);prune();
+          recentBarcodeIds.delete(product.id);recentBarcodeIds.add(product.id);
+          while(recentBarcodeIds.size>16)recentBarcodeIds.delete(recentBarcodeIds.values().next().value);
+          await this.pos._loadMissingPricelistItems([product]);
+          if(suppressed&&priceRebuildCount===beforeRebuilds)rebuildPrices?.(this.pos,[product]);
+          pruneWithHysteresis(PRUNE_HYSTERESIS);
         }
         return product;
       };

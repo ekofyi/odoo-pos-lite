@@ -7,15 +7,19 @@
     const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(scope));
     const key=Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,'0')).join('');
     const db=await new Promise((resolve,reject)=>{
-      const request=indexedDB.open('odoo-pos-lite-catalog-v1',1);
+      const request=indexedDB.open('odoo-pos-lite-catalog-v1',2);
       let expired=false;
       const timer=setTimeout(()=>{expired=true;reject(Error('Penyimpanan katalog tidak tersedia'));},1500);
       request.onupgradeneeded=()=>{
-        const rows=request.result.createObjectStore('rows',{keyPath:['generation','model','id']});
-        rows.createIndex('model',['generation','model']);
-        rows.createIndex('barcode',['generation','model','barcode']);
-        rows.createIndex('generation','generation');
-        request.result.createObjectStore('manifests',{keyPath:'key'});
+        const db=request.result;
+        const rows=db.objectStoreNames.contains('rows')
+          ?request.transaction.objectStore('rows')
+          :db.createObjectStore('rows',{keyPath:['generation','model','id']});
+        if(!rows.indexNames.contains('model'))rows.createIndex('model',['generation','model']);
+        if(!rows.indexNames.contains('barcode'))rows.createIndex('barcode',['generation','model','barcode']);
+        if(!rows.indexNames.contains('generation'))rows.createIndex('generation','generation');
+        if(!rows.indexNames.contains('price_target'))rows.createIndex('price_target',['generation','model','price_target']);
+        if(!db.objectStoreNames.contains('manifests'))db.createObjectStore('manifests',{keyPath:'key'});
       };
       request.onsuccess=()=>{clearTimeout(timer);if(expired){request.result.close();return;}resolve(request.result);};
       request.onerror=()=>{clearTimeout(timer);reject(request.error);};
@@ -145,15 +149,62 @@
       });
     }
 
+    function priceTarget(row){
+      if(Number.isSafeInteger(row.product_id)&&row.product_id>0)return 'p:'+row.product_id;
+      if(Number.isSafeInteger(row.product_tmpl_id)&&row.product_tmpl_id>0)return 't:'+row.product_tmpl_id;
+      return 'b';
+    }
+    async function pricelistItems({productIds=[],templateIds=[],pricelistIds=[],generation}={}){
+      generation??=manifest?.generation;
+      if(!generation||generation!==manifest?.generation||!manifest?.priceIndexed)return null;
+      if(!pricelistIds.length)return [];
+      const listSet=new Set(pricelistIds);
+      const prodSet=new Set(productIds.filter(id=>Number.isSafeInteger(id)&&id>0));
+      const tmplSet=new Set(templateIds.filter(id=>Number.isSafeInteger(id)&&id>0));
+      const targets=['b'];
+      for(const id of tmplSet)targets.push('t:'+id);
+      for(const id of prodSet)targets.push('p:'+id);
+      return new Promise((resolve,reject)=>{
+        const tx=db.transaction('rows','readonly'),idx=tx.objectStore('rows').index('price_target');
+        const seen=new Set(),result=[];
+        for(const target of targets){
+          const r=idx.getAll([generation,'product.pricelist.item',target]);
+          r.onsuccess=()=>{
+            for(const rec of r.result){
+              const row=rec.data;
+              if(seen.has(row.id))continue;
+              if(!listSet.has(row.pricelist_id))continue;
+              if(row.product_tmpl_id&&!tmplSet.has(row.product_tmpl_id))continue;
+              if(row.product_id&&!prodSet.has(row.product_id))continue;
+              seen.add(row.id);result.push(row);
+            }
+          };
+        }
+        tx.oncomplete=()=>resolve(result);
+        tx.onerror=tx.onabort=()=>reject(txError(tx));
+      });
+    }
+
     async function barcode(code){
       if(!ready())return null;
       const generation=manifest.generation;
-      let row=await txRequest('rows','readonly',store=>store.index('barcode').get([generation,'product.product',code]));
-      if(row)return {'product.product':[row.data]};
-      const packaging=await txRequest('rows','readonly',store=>store.index('barcode').get([generation,'product.packaging',code]));
-      if(!packaging)return null;
-      const products=await readIds('product.product',[packaging.data.product_id],generation);
-      return products.length?{'product.product':products,'product.packaging':[packaging.data]}:null;
+      return new Promise((resolve,reject)=>{
+        const tx=db.transaction('rows','readonly'),store=tx.objectStore('rows'),idx=store.index('barcode');
+        let result=null;
+        const r1=idx.get([generation,'product.product',code]);
+        r1.onsuccess=()=>{
+          if(r1.result){result={'product.product':[r1.result.data]};return;}
+          const r2=idx.get([generation,'product.packaging',code]);
+          r2.onsuccess=()=>{
+            if(!r2.result)return;
+            const pack=r2.result.data;
+            const r3=store.get([generation,'product.product',pack.product_id]);
+            r3.onsuccess=()=>{if(r3.result)result={'product.product':[r3.result.data],'product.packaging':[pack]};};
+          };
+        };
+        tx.oncomplete=()=>resolve(result);
+        tx.onerror=tx.onabort=()=>reject(txError(tx));
+      });
     }
     async function begin(){
       building={generation:key+':'+crypto.randomUUID(),bytes:0,counts:{}};
@@ -164,9 +215,14 @@
       const raw=JSON.stringify(rows),data=JSON.parse(raw),bytes=new TextEncoder().encode(raw).byteLength;
       if(building.bytes+bytes>maxBytes)throw Error('Katalog melampaui batas penyimpanan 150 MiB');
       const generation=building.generation;
+      const isPrice=model==='product.pricelist.item';
       await new Promise((resolve,reject)=>{
         const tx=db.transaction('rows','readwrite'),store=tx.objectStore('rows');
-        for(const row of data)store.put({generation,model,id:row.id,barcode:typeof row.barcode==='string'?row.barcode:'',data:row});
+        for(const row of data){
+          const rec={generation,model,id:row.id,barcode:typeof row.barcode==='string'?row.barcode:'',data:row};
+          if(isPrice)rec.price_target=priceTarget(row);
+          store.put(rec);
+        }
         tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(txError(tx));
       });
       building.bytes+=bytes;building.counts[model]=(building.counts[model]||0)+rows.length;
@@ -199,12 +255,12 @@
 
     async function commit(metadata={}){
       if(!building)throw Error('Sinkronisasi belum dimulai');
-      const next={key,...building,...metadata,time:Date.now()};
+      const next={key,...building,priceIndexed:true,...metadata,time:Date.now()};
       await txRequest('manifests','readwrite',store=>store.put(next));
       await adopt(next);building=null;await cleanup();return manifest;
     }
     async function abort(){building=null;await cleanup();}
-    return {ready,hasModel:model=>Object.hasOwn(manifest?.counts||{},model),readIds,scan,barcode,begin,put,commit,abort,lockKey:key,async reload(){await adopt(await txRequest('manifests','readonly',store=>store.get(key)));},info:()=>manifest,close};
+    return {ready,hasModel:model=>Object.hasOwn(manifest?.counts||{},model),readIds,scan,pricelistItems,barcode,begin,put,commit,abort,lockKey:key,async reload(){await adopt(await txRequest('manifests','readonly',store=>store.get(key)));},info:()=>manifest,close};
   }
   globalThis.__POS_LITE_CATALOG__={open};
 })();

@@ -21,7 +21,7 @@
       while(true){
         const rows=await read(model,[...filter,['id','>',after]],names);
         if(rows.some((row,index)=>!Number.isSafeInteger(row.id)||row.id<=(index?rows[index-1].id:after)))throw Error('Urutan batch katalog tidak valid');
-        const data=await process(rows);await catalog.put(model,data);
+        const data=await process(rows);await waitForIdle();await catalog.put(model,data);
         if(rows.length<size)break;
         after=rows.at(-1).id;await pause(25);
       }
@@ -71,7 +71,7 @@
         const ids=initialProducts.slice(offset,offset+size).map(row=>row.id);
         const present=new Set((await catalog.readIds('product.product',ids,generation)).map(row=>row.id));
         const missing=ids.filter(id=>!present.has(id));
-        if(missing.length){const extras=await read('product.product',[['id','in',missing]],[...new Set([...fields('product.product'),'sale_ok','company_id'])]);normalize(extras);await catalog.put('product.product',extras);}
+        if(missing.length){const extras=await read('product.product',[['id','in',missing]],[...new Set([...fields('product.product'),'sale_ok','company_id'])]);normalize(extras);await waitForIdle();await catalog.put('product.product',extras);}
       }
       const references=['product.category','pos.category','product.tag','product.combo','product.combo.item'];
       for(const model of references){
