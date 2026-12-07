@@ -7,7 +7,7 @@
   if (!/(?:^|\/)pos\/(?:ui|web)\/?$/.test(location.pathname) || globalThis.__POS_LITE__) return;
   let schema = globalThis.__POS_LITE_SCHEMA__;
   const loyaltySchema = globalThis.__POS_LITE_LOYALTY_SCHEMA__;
-  const state = globalThis.__POS_LITE__ = {version:'0.5.4',stage:'installing',requests:[],productLimit:200,pageSize:60};
+  const state = globalThis.__POS_LITE__ = {version:'0.5.5',stage:'installing',requests:[],productLimit:200,pageSize:60};
   const bootstrapModels = ['pos.session','pos.config','pos.order','pos.order.line','pos.pack.operation.lot','pos.payment','pos.payment.method','pos.printer','pos.bill','res.company','account.tax','account.tax.group','res.users','hr.employee','decimal.precision','uom.uom','uom.category','res.country','res.country.state','res.lang','stock.picking.type','res.currency','pos.note','ir.ui.view','ir.module.module','account.cash.rounding','account.fiscal.position','account.fiscal.position.tax'];
   const referenceModels = ['pos.category','product.category'];
   const MAX_REFS = 5000, MAX_OPERATION_RECORDS = 1500;
@@ -42,9 +42,20 @@
     if(requested.some(field=>!stored.has(field)))return null;
     if(!localDomain(model,domain))return null;
     if(order==='id asc'||order==='id desc'){
+      const idFilter=domain.length===1&&Array.isArray(domain[0])&&domain[0][0]==='id'&&(['=','in'].includes(domain[0][1]));
+      if(idFilter){
+        const values=domain[0][1]==='='?[domain[0][2]]:Array.isArray(domain[0][2])?domain[0][2]:null;
+        if(values&&values.every(id=>Number.isSafeInteger(id)&&id>0)){
+          const ids=[...new Set(values)];
+          const rows=await diskCatalog.readIds(model,ids);
+          rows.sort((a,b)=>order==='id asc'?a.id-b.id:b.id-a.id);
+          // A dependency outside this snapshot must still use the server.
+          if(rows.length!==ids.length)return null;
+          return rows.slice(offset,offset+limit);
+        }
+        return null;
+      }
       const rows=await diskCatalog.scan(model,domain,{limit,offset,order});
-      const ids=domain.length===1&&domain[0]?.[0]==='id'&&domain[0][1]==='in'?domain[0][2]:null;
-      if(ids&&rows.length<Math.min(ids.length,limit))return null;
       return rows;
     }
     if(model==='product.pricelist.item'&&order==='applied_on, min_quantity desc, categ_id desc, id desc'){
@@ -553,13 +564,21 @@
           if(word)domain.push('|','|',['name','ilike',word],['default_code','ilike',word],['barcode','ilike',word]);
           if(category?.id)domain.push(['pos_categ_ids','in',[category.id,...category.getAllChildren().map(c=>c.id)]]);
           const key=canonical([domain,currentContext(),localReady()?diskCatalog.info().generation:null]),now=Date.now();
+          let firstPageRows;
           let total=this.liteCount?.key===key&&now-this.liteCount.time<30000?this.liteCount.total:null;
           const count=async()=>{
             if(localReady()&&localDomain('product.product',domain)){
               try{
               const localKey=canonical([domain,currentContext(),diskCatalog.info().generation]);
               let total=countCache.get(localKey);
-              if(total===undefined){total=await diskCatalog.scan('product.product',domain,{count:true});countCache.set(localKey,total);while(countCache.size>32)countCache.delete(countCache.keys().next().value);}
+              if(total===undefined){
+                // Count and collect the first page in one bounded scan.
+                if(requestedPage===0){
+                  const found=await diskCatalog.scan('product.product',domain,{count:true,collect:state.pageSize});
+                  total=found.total;firstPageRows=found.rows;
+                }else total=await diskCatalog.scan('product.product',domain,{count:true});
+                countCache.set(localKey,total);while(countCache.size>32)countCache.delete(countCache.keys().next().value);
+              }
               this.liteCount={key,time:Date.now(),total};return total;
               }catch(error){state.catalog={...state.catalog,stage:'error',error:String(error)};}
             }
@@ -578,6 +597,12 @@
           let plan=makePlan(sameQuery&&(direction==='next'||direction==='previous'));
           const fetchPage=async()=>{
             if(!total)return [];
+            if(firstPageRows&&localReady()&&key===canonical([domain,currentContext(),diskCatalog.info().generation])&&plan.offset===0&&!plan.boundary&&plan.order==='id asc'){
+              const rows=firstPageRows;firstPageRows=null;
+              normalizeProducts(rows);markProducts(rows);
+              const data=await this.pos.data.missingRecursive({'product.product':rows});
+              return this.pos.models.loadData(data)['product.product']||[];
+            }
             const pageDomain=plan.boundary?[...domain,plan.boundary]:domain;
             const result=await this.pos.data.searchRead('product.product',pageDomain,fields('product.product'),{limit:plan.limit,offset:plan.offset,order:plan.order,context:{bin_size:true,display_default_code:false}});
             if(plan.reverse)result.reverse();return result;

@@ -53,9 +53,9 @@
         tx.oncomplete=()=>resolve(result);tx.onerror=tx.onabort=()=>reject(tx.error);
       });
     }
-    async function scan(model,domain,{offset=0,limit=60,order='id asc',count=false,generation}={}){
+    async function scan(model,domain,{offset=0,limit=60,order='id asc',count=false,collect=0,generation}={}){
       generation??=manifest?.generation;
-      if(!generation)return count?0:[];
+      if(!generation)return count?(collect?{total:0,rows:[]}:0):[];
       const matches=prepare?prepare(domain):row=>match(row,domain);
       return new Promise((resolve,reject)=>{
         // One read transaction pins the generation until the entire query ends.
@@ -66,7 +66,7 @@
           try{
             for(const row of rows){
               if(matches(row.data)){
-                if(!count&&total>=offset)result.push(row.data);
+                if((!count&&total>=offset)||(count&&result.length<collect))result.push(row.data);
                 total++;
                 if(!count&&result.length>=limit)return;
               }
@@ -83,7 +83,7 @@
           }else{const request=store.getAll(bounds,200);request.onsuccess=()=>consume(request.result);}
         };
         next();
-        tx.oncomplete=()=>resolve(count?total:result);
+        tx.oncomplete=()=>resolve(count?(collect?{total,rows:result}:total):result);
         tx.onerror=tx.onabort=()=>reject(failed||tx.error||Error('Query katalog gagal'));
       });
     }
