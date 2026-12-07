@@ -14,7 +14,7 @@ Ekstensi Chrome untuk memuat katalog Odoo POS secara bertahap, sehingga browser 
 
 ## Pemasangan
 
-1. Unduh **[odoo-pos-lite-v0.5.6.zip](https://github.com/ekofyi/odoo-pos-lite/releases/download/v0.5.6/odoo-pos-lite-v0.5.6.zip)** dari GitHub Release, lalu ekstrak.
+1. Unduh **[odoo-pos-lite-v0.5.7.zip](https://github.com/ekofyi/odoo-pos-lite/releases/download/v0.5.7/odoo-pos-lite-v0.5.7.zip)** dari GitHub Release, lalu ekstrak.
 2. Buka `chrome://extensions` di Chrome.
 3. Aktifkan **Developer mode / Mode pengembang**.
 4. Klik **Load unpacked / Muat yang belum dipaketkan**.
@@ -41,13 +41,13 @@ Untuk memperbarui, ganti file ekstensi dengan versi terbaru, klik **Reload** pad
 
 ## Performa katalog
 
-Versi 0.5.6 melanjutkan optimasi katalog lokal: produk berdasarkan ID (termasuk filter `active = true`) dibaca langsung dari indeks IndexedDB tanpa scan penuh, pencarian awal menggabungkan penghitungan hasil dan halaman pertama dalam satu pembacaan, hasil baca katalog lokal tidak lagi ditulis ganda ke cache singkat, dan hidrasi produk di `addLineToOrder` menghindari pembacaan ulang dalam generasi katalog yang sama. Jika snapshot, field, konteks, atau storage lokal tidak sesuai, adapter kembali ke server.
+Versi 0.5.7 mempercepat navigasi halaman lokal (**Sebelumnya** dan **Berikutnya**) dengan meneruskan batas `id` keyset langsung ke `IDBKeyRange` serta kursor mundur tunggal, menjaga pemakaian memori tetap stabil sepanjang hari dengan membersihkan transaksi selesai (`paid`) lama di RAM lokal (sambil mempertahankan 5 transaksi selesai terbaru dan semua transaksi aktif/tertunda), dan membangun ulang cache aturan pricelist secara inkremental hanya untuk produk terdampak kecuali saat aturan global/kategori berubah. Jika snapshot, field, konteks, atau storage lokal tidak sesuai, adapter kembali ke server.
 
 Pencarian dan count lokal tetap memeriksa record yang cocok di disk untuk filter yang didukung. Waktu aktual bergantung pada ukuran katalog, perangkat, dan browser.
 
 ## Kompatibilitas
 
-Versi **0.5.6 masih preview** dan menggunakan adapter Odoo 18, termasuk kontrak modul standar `pos_loyalty` yang dikenali adapter. Deteksi lintas domain tidak menjamin dukungan untuk semua versi Odoo atau modul kustom.
+Versi **0.5.7 masih preview** dan menggunakan adapter Odoo 18, termasuk kontrak modul standar `pos_loyalty` yang dikenali adapter. Deteksi lintas domain tidak menjamin dukungan untuk semua versi Odoo atau modul kustom.
 
 - Katalog lokal lengkap tersedia setelah sinkronisasi berhasil; ini belum menyediakan seluruh alur POS offline.
 - Varian produk, pajak formula, perusahaan berinduk, dan konversi mata uang belum didukung.

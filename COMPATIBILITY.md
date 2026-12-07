@@ -1,4 +1,4 @@
-# Kompatibilitas Odoo POS Lite 0.5.6
+# Kompatibilitas Odoo POS Lite 0.5.7
 
 Ekstensi menggunakan adapter untuk Odoo 18 dengan kontrak model yang dikenali, termasuk modul standar `pos_loyalty`. Hostname dan ID register tidak di-hardcode. Dukungan lintas domain tidak menjamin dukungan semua versi Odoo atau modul kustom.
 
@@ -10,11 +10,11 @@ Ekstensi menggunakan adapter untuk Odoo 18 dengan kontrak model yang dikenali, t
 
 ## Perilaku katalog dan harga
 
-- Pemuatan awal memakai 60 produk, dengan dependensi order dan produk khusus sesuai kebutuhan. Target cache katalog biasa 200 produk; dependensi terlindungi dapat menambah jumlah model di memori.
+- Pemuatan awal memakai 60 produk, dengan dependensi order dan produk khusus sesuai kebutuhan. Target cache katalog biasa 200 produk; dependensi terlindungi dapat menambah jumlah model di memori. Transaksi selesai (`paid`) yang sudah tersinkron dan melewati batas 5 transaksi terbaru dibersihkan secara lokal dari RAM (tanpa mengubah data server) agar produk dan aturan harga dari transaksi lama dapat ikut dilepas; transaksi lama tetap dapat dimuat ulang dari server lewat Ticket Screen saat diperlukan.
 - Katalog lengkap disimpan bertahap di IndexedDB, maksimal 200 record per batch. Snapshot baru dipublikasikan setelah sinkronisasi selesai.
 - Sinkronisasi berlangsung sekali per pembukaan/reload halaman POS. Snapshot dapat dipakai kembali bila identitas dan konteks cocok. Reload POS untuk menerima perubahan server atau mencoba ulang sinkronisasi yang gagal.
-- Pagination, pencarian, barcode, serta query harga/dependensi yang didukung memakai snapshot lokal. Lookup ID dan barcode memakai indeks langsung; pencarian/count yang memerlukan filter memeriksa record di disk. Query khusus, field yang tidak tersimpan, dan data yang tidak tersedia dapat memakai server.
-- Aturan pricelist mengikuti produk/template, prioritas, kuantitas, masa berlaku, dan base pricelist. Cache aturan harga native dibangun ulang agar aturan yang dihapus tidak dipertahankan.
+- Pagination, pencarian, barcode, serta query harga/dependensi yang didukung memakai snapshot lokal. Lookup ID, barcode, dan navigasi keyset (`id >` / `id <`) memakai indeks langsung `IDBKeyRange`; pencarian/count yang memerlukan filter memeriksa record di disk. Query khusus, field yang tidak tersimpan, dan data yang tidak tersedia dapat memakai server.
+- Aturan pricelist mengikuti produk/template, prioritas, kuantitas, masa berlaku, dan base pricelist. Cache aturan harga native dibangun ulang secara inkremental untuk produk terdampak (dan menyeluruh bila aturan global/kategori berubah) agar aturan yang dihapus tidak dipertahankan.
 - Penyimpanan dibatasi 150 MiB payload per generasi. Snapshot yang masih dipakai tab lain dipertahankan sampai tidak diperlukan.
 
 ## Validasi lokal
@@ -23,7 +23,7 @@ Fixture lokal telah memeriksa pagination, pembatasan pembacaan, stale request, b
 
 UI pagination diperiksa pada panel 320–1.200 px, termasuk perpindahan halaman satu, dua, dan tiga digit: tombol sebelumnya/berikutnya tetap satu baris, tinggi toolbar stabil pada setiap lebar, dan tidak ada overflow horizontal. Panel sempit memakai indikator halaman ringkas dan form lompat halaman.
 
-Hasil fixture bukan validasi end-to-end untuk seluruh instalasi Odoo. Perubahan katalog 0.5.6 diverifikasi dengan fixture IndexedDB dan Chromium lokal; tidak ada klaim pengujian ulang transaksi operasional.
+Hasil fixture bukan validasi end-to-end untuk seluruh instalasi Odoo. Perubahan katalog dan retensi memori 0.5.7 diverifikasi dengan fixture IndexedDB, engine model/harga native, dan Chromium lokal; tidak ada klaim pengujian ulang transaksi operasional live seharian.
 
 ## Batas dukungan
 
