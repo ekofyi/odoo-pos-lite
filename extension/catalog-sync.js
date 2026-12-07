@@ -50,7 +50,8 @@
       await waitForIdle();
       update({total:await orm.silent.call('product.product','search_count',[domain],{context})});
       await stream('product.product',domain,['id','write_date','product_tmpl_id'],async summaries=>{
-        const templates=await read('product.template',[['id','in',[...new Set(summaries.map(row=>row.product_tmpl_id))]]],['id','write_date']);
+        const templateIds=[...new Set(summaries.map(row=>row.product_tmpl_id).filter(Boolean))];
+        const templates=templateIds.length?await read('product.template',[['id','in',templateIds]],['id','write_date']):[];
         const templateDates=new Map(templates.map(row=>[row.id,row.write_date]));
         const previous=await catalog.readIds('product.product',summaries.map(row=>row.id));
         const byId=new Map(previous.map(row=>[row.id,row]));

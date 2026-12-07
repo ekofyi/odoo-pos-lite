@@ -7,7 +7,7 @@
   if (!/(?:^|\/)pos\/(?:ui|web)\/?$/.test(location.pathname) || globalThis.__POS_LITE__) return;
   let schema = globalThis.__POS_LITE_SCHEMA__;
   const loyaltySchema = globalThis.__POS_LITE_LOYALTY_SCHEMA__;
-  const state = globalThis.__POS_LITE__ = {version:'0.5.5',stage:'installing',requests:[],productLimit:200,pageSize:60};
+  const state = globalThis.__POS_LITE__ = {version:'0.5.6',stage:'installing',requests:[],productLimit:200,pageSize:60};
   const bootstrapModels = ['pos.session','pos.config','pos.order','pos.order.line','pos.pack.operation.lot','pos.payment','pos.payment.method','pos.printer','pos.bill','res.company','account.tax','account.tax.group','res.users','hr.employee','decimal.precision','uom.uom','uom.category','res.country','res.country.state','res.lang','stock.picking.type','res.currency','pos.note','ir.ui.view','ir.module.module','account.cash.rounding','account.fiscal.position','account.fiscal.position.tax'];
   const referenceModels = ['pos.category','product.category'];
   const MAX_REFS = 5000, MAX_OPERATION_RECORDS = 1500;
@@ -42,16 +42,19 @@
     if(requested.some(field=>!stored.has(field)))return null;
     if(!localDomain(model,domain))return null;
     if(order==='id asc'||order==='id desc'){
-      const idFilter=domain.length===1&&Array.isArray(domain[0])&&domain[0][0]==='id'&&(['=','in'].includes(domain[0][1]));
-      if(idFilter){
-        const values=domain[0][1]==='='?[domain[0][2]]:Array.isArray(domain[0][2])?domain[0][2]:null;
+      const isId=token=>Array.isArray(token)&&token.length===3&&token[0]==='id'&&['=','in'].includes(token[1]);
+      const isActive=token=>Array.isArray(token)&&token.length===3&&token[0]==='active'&&token[1]==='='&&token[2]===true;
+      const idToken=domain.length===1&&isId(domain[0])?domain[0]:domain.length===2&&isId(domain[0])&&isActive(domain[1])?domain[0]:domain.length===2&&isActive(domain[0])&&isId(domain[1])?domain[1]:null;
+      if(idToken){
+        const values=idToken[1]==='='?[idToken[2]]:Array.isArray(idToken[2])?idToken[2]:null;
         if(values&&values.every(id=>Number.isSafeInteger(id)&&id>0)){
           const ids=[...new Set(values)];
           const rows=await diskCatalog.readIds(model,ids);
-          rows.sort((a,b)=>order==='id asc'?a.id-b.id:b.id-a.id);
           // A dependency outside this snapshot must still use the server.
           if(rows.length!==ids.length)return null;
-          return rows.slice(offset,offset+limit);
+          const filtered=domain.length===2?rows.filter(row=>row.active===true):rows;
+          filtered.sort((a,b)=>order==='id asc'?a.id-b.id:b.id-a.id);
+          return filtered.slice(offset,offset+limit);
         }
         return null;
       }
@@ -88,7 +91,7 @@
             await globalThis.__POS_LITE_CATALOG_SYNC__.refresh({catalog:diskCatalog,orm:service.orm,domain,fields,initial,context:rpcContext,guard,pricelistIds:initial['product.pricelist'].map(row=>row.id),normalize:rows=>{
               for(const row of rows){if(row.attribute_line_ids?.length||row.product_template_variant_value_ids?.length)throw Error('Katalog lokal belum mendukung varian yang dapat dikonfigurasi');row.image_128=Boolean(row.image_128);}
             },active:()=>!syncStopped&&catalogContext===canonical(currentContext()),idle:()=>orderSyncs>0||Date.now()-lastInteraction<400,onProgress:value=>{state.catalog=value;if(value.stage==='reload')catalogBlocked=true;}});
-            countCache.clear();priceFresh.clear();refreshCatalogView?.();
+            countCache.clear();priceFresh.clear();hydratedGen.clear();refreshCatalogView?.();
           };
           if(globalThis.navigator?.locks){
             state.catalog={...state.catalog,stage:'waiting'};
@@ -105,6 +108,15 @@
   const PRICE_TTL=30000;
   const priceFresh=new Map();
   const productFresh=new Map();
+  const hydratedGen=new Map();
+  function markHydrated(products,generation){
+    for(const product of products||[]){
+      if(!product||typeof product.id!=='number')continue;
+      if(generation){hydratedGen.delete(product.id);hydratedGen.set(product.id,generation);}
+      else hydratedGen.delete(product.id);
+    }
+    while(hydratedGen.size>2000)hydratedGen.delete(hydratedGen.keys().next().value);
+  }
   const productKey=id=>canonical([id,currentContext()]);
   function markProducts(rows,time=Date.now()){
     for(const row of rows)productFresh.set(productKey(row.id),time);
@@ -346,6 +358,7 @@
     const evicted=all.filter(product=>!protectedIds.has(product.id)).slice(0,Math.max(0,all.length-cacheLimit));
     if(service.models['loyalty.reward'])detachRewardProducts(evicted,service.models['loyalty.reward'].getAll(),products.modelFields);
     const evictedIds=new Set(evicted.map(product=>product.id));
+    for(const id of evictedIds)hydratedGen.delete(id);
     for(const key of priceFresh.keys())if(evictedIds.has(JSON.parse(key)[0]))priceFresh.delete(key);
     let remaining=all.length;
     for(const product of evicted){
@@ -417,18 +430,29 @@
         const limit=Math.min(options.limit||state.pageSize,100);
         const queryFields=[...new Set([...fields(params.model),...(params.fields||[])])];
         const queryOptions={...options,limit,load:false,context:{...rpcContext,bin_size:true,display_default_code:false,...options.context}};
-        const key=canonical(['query',params.args,queryFields,queryOptions,currentContext(),localReady()?diskCatalog.info().generation:null]);
-        const cached=await catalogCache?.get(key);
         lastInteraction=Date.now();
         const activeDomain=options.context?.active_test===false?params.args:[...params.args,['active','=',true]];
-        const local=localContext(options.context)?await localRead(params.model,activeDomain,limit,options.offset||0,options.order||'id asc',queryFields):null;
-        const rows=local??cached?.data??await this.orm.silent.searchRead(params.model,params.args,queryFields,queryOptions);
-        if(rows.length>limit)fail('Catalog page exceeded its requested limit.');
-        normalizeProducts(rows);
-        const time=cached?.time??Date.now();markProducts(rows,time);
-        if(!cached)await catalogCache?.put(key,{data:rows,time});
+        const localGen=localReady()?diskCatalog.info().generation:null;
+        const local=localGen&&localContext(options.context)?await localRead(params.model,activeDomain,limit,options.offset||0,options.order||'id asc',queryFields):null;
+        let rows,time;
+        if(local){
+          rows=local;time=Date.now();
+          if(rows.length>limit)fail('Catalog page exceeded its requested limit.');
+          normalizeProducts(rows);
+        }else{
+          const key=canonical(['query',params.args,queryFields,queryOptions,currentContext(),localGen]);
+          const cached=await catalogCache?.get(key);
+          rows=cached?.data??await this.orm.silent.searchRead(params.model,params.args,queryFields,queryOptions);
+          if(rows.length>limit)fail('Catalog page exceeded its requested limit.');
+          normalizeProducts(rows);
+          time=cached?.time??Date.now();
+          if(!cached)await catalogCache?.put(key,{data:rows,time});
+        }
+        markProducts(rows,time);
         const data=await this.missingRecursive({[params.model]:rows});
-        return this.models.loadData(data)[params.model]||[];
+        const loaded=this.models.loadData(data)[params.model]||[];
+        markHydrated(loaded,local&&localReady()&&diskCatalog.info().generation===localGen?localGen:null);
+        return loaded;
       };
       const callRelated=proto.callRelated;
       const catalogModels=new Set(['product.product','product.packaging','product.category','pos.category','product.tag','product.attribute','product.template.attribute.line','product.template.attribute.value','product.combo','product.combo.item','product.pricelist','product.pricelist.item','uom.uom','uom.category','account.tax','account.tax.group']);
@@ -436,19 +460,32 @@
         if(model!=='pos.session'||method!=='find_product_by_barcode')return callRelated.call(this,model,method,args,...rest);
         lastInteraction=Date.now();
         if(localReady()&&localContext(rest[0]?.context)){
+          const localGen=diskCatalog.info().generation;
           const local=await diskCatalog.barcode(args[1]).catch(()=>null);
-          if(local){normalizeProducts(local['product.product']);markProducts(local['product.product']);return this.models.loadData(await this.missingRecursive(local),[],true);}
+          if(local){
+            normalizeProducts(local['product.product']);markProducts(local['product.product']);
+            const loaded=this.models.loadData(await this.missingRecursive(local),[],true);
+            markHydrated(loaded['product.product'],localReady()&&diskCatalog.info().generation===localGen?localGen:null);
+            return loaded;
+          }
         }
-        if(!catalogCache)return callRelated.call(this,model,method,args,...rest);
+        if(!catalogCache){
+          const result=await callRelated.call(this,model,method,args,...rest);
+          markHydrated(result?.['product.product'],null);
+          return result;
+        }
         const key=canonical(['barcode',args,rest,currentContext(),localReady()?diskCatalog.info().generation:null]);
         const cached=await catalogCache.get(key);
         if(cached){
           normalizeProducts(cached.data['product.product']||[]);markProducts(cached.data['product.product']||[],cached.time);
           const resolved=await this.missingRecursive(cached.data);
-          return this.models.loadData(resolved,[],true);
+          const loaded=this.models.loadData(resolved,[],true);
+          markHydrated(loaded['product.product'],null);
+          return loaded;
         }
         const result=await callRelated.call(this,model,method,args,...rest);
         markProducts((result?.['product.product']||[]).map(row=>row.raw));
+        markHydrated(result?.['product.product'],null);
         // Cache only the server-authorized barcode result and catalog models.
         // Raw records are cloned by the cache before Odoo can mutate them.
         if(result?.['product.product']?.length&&Object.keys(result).every(name=>catalogModels.has(name))){
@@ -467,11 +504,13 @@
       const originalAdd=proto.addLineToOrder;
       proto.addLineToOrder=async function(vals,...args){
         let product=typeof vals.product_id==='number'?this.models['product.product'].get(vals.product_id):vals.product_id;
-        if(product&&localReady()){
+        const localGen=localReady()?diskCatalog.info().generation:null;
+        if(product&&localGen&&!(this.models['product.product'].get(product.id)&&hydratedGen.get(product.id)===localGen)){
           const rows=await localRead('product.product',idsDomain([product.id]),1);
           if(rows?.length){
             normalizeProducts(rows);
             product=this.models.loadData(await this.data.missingRecursive({'product.product':rows}))['product.product'][0];
+            markHydrated([product],localReady()&&diskCatalog.info().generation===localGen?localGen:null);
             vals={...vals,product_id:product};
           }
         }
@@ -566,14 +605,15 @@
           const key=canonical([domain,currentContext(),localReady()?diskCatalog.info().generation:null]),now=Date.now();
           let firstPageRows;
           let total=this.liteCount?.key===key&&now-this.liteCount.time<30000?this.liteCount.total:null;
-          const count=async()=>{
+          const count=async(fresh=false)=>{
             if(localReady()&&localDomain('product.product',domain)){
               try{
+              lastInteraction=Date.now();
               const localKey=canonical([domain,currentContext(),diskCatalog.info().generation]);
-              let total=countCache.get(localKey);
+              let total=fresh?undefined:countCache.get(localKey);
               if(total===undefined){
                 // Count and collect the first page in one bounded scan.
-                if(requestedPage===0){
+                if(requestedPage===0&&!fresh){
                   const found=await diskCatalog.scan('product.product',domain,{count:true,collect:state.pageSize});
                   total=found.total;firstPageRows=found.rows;
                 }else total=await diskCatalog.scan('product.product',domain,{count:true});
@@ -583,7 +623,7 @@
               }catch(error){state.catalog={...state.catalog,stage:'error',error:String(error)};}
             }
             const cacheKey=canonical(['count',domain,currentContext()]);
-            const cached=await catalogCache?.get(cacheKey);
+            const cached=fresh?null:await catalogCache?.get(cacheKey);
             if(cached){this.liteCount={key,time:cached.time,total:cached.total};return cached.total;}
             const value=await this.pos.data.orm.silent.call('product.product','search_count',[domain],{context:rpcContext});
             if(!Number.isSafeInteger(value)||value<0)fail('Invalid product count.');
@@ -598,10 +638,14 @@
           const fetchPage=async()=>{
             if(!total)return [];
             if(firstPageRows&&localReady()&&key===canonical([domain,currentContext(),diskCatalog.info().generation])&&plan.offset===0&&!plan.boundary&&plan.order==='id asc'){
+              lastInteraction=Date.now();
+              const localGen=diskCatalog.info().generation;
               const rows=firstPageRows;firstPageRows=null;
               normalizeProducts(rows);markProducts(rows);
               const data=await this.pos.data.missingRecursive({'product.product':rows});
-              return this.pos.models.loadData(data)['product.product']||[];
+              const loaded=this.pos.models.loadData(data)['product.product']||[];
+              markHydrated(loaded,localReady()&&diskCatalog.info().generation===localGen?localGen:null);
+              return loaded;
             }
             const pageDomain=plan.boundary?[...domain,plan.boundary]:domain;
             const result=await this.pos.data.searchRead('product.product',pageDomain,fields('product.product'),{limit:plan.limit,offset:plan.offset,order:plan.order,context:{bin_size:true,display_default_code:false}});
@@ -612,7 +656,7 @@
           // A catalog can change while browsing. Recount once if a formerly
           // valid page has disappeared, then clamp to the new last page.
           if(!rows.length&&total){
-            total=await count();plan=makePlan(false);rows=await fetchPage();
+            total=await count(true);plan=makePlan(false);rows=await fetchPage();
           }
           if(generation!==this.liteGeneration)return [];
           await this.pos._loadMissingPricelistItems(rows);

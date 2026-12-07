@@ -1,7 +1,7 @@
 /* Persistent catalog generations. Only a bounded page is materialized in RAM. */
 (() => {
   'use strict';
-  const json = value => JSON.parse(JSON.stringify(value));
+  const txError = tx => tx.error || Error('Penyimpanan katalog gagal');
   async function open({scope, match, prepare, maxAge=Infinity, maxBytes=150*1024*1024}) {
     if(!globalThis.indexedDB || !globalThis.crypto?.subtle || !globalThis.navigator?.locks)return null;
     const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(scope));
@@ -27,7 +27,7 @@
     const txRequest=(store,mode,action)=>new Promise((resolve,reject)=>{
       const tx=db.transaction(store,mode),request=action(tx.objectStore(store));
       tx.oncomplete=()=>resolve(request?.result);
-      tx.onerror=tx.onabort=()=>reject(tx.error||Error('Penyimpanan katalog gagal'));
+      tx.onerror=tx.onabort=()=>reject(txError(tx));
     });
     // Hold a shared lock for this tab's snapshot. Other tabs may publish a new
     // generation, but cannot collect the one this page still uses.
@@ -50,7 +50,7 @@
       return new Promise((resolve,reject)=>{
         const tx=db.transaction('rows','readonly'),store=tx.objectStore('rows'),result=[];
         for(const id of ids){const r=store.get([generation,model,id]);r.onsuccess=()=>{if(r.result)result.push(r.result.data);};}
-        tx.oncomplete=()=>resolve(result);tx.onerror=tx.onabort=()=>reject(tx.error);
+        tx.oncomplete=()=>resolve(result);tx.onerror=tx.onabort=()=>reject(txError(tx));
       });
     }
     async function scan(model,domain,{offset=0,limit=60,order='id asc',count=false,collect=0,generation}={}){
@@ -104,13 +104,13 @@
     }
     async function put(model,rows){
       if(!building)throw Error('Sinkronisasi belum dimulai');
-      const data=json(rows);const bytes=new TextEncoder().encode(JSON.stringify(data)).byteLength;
+      const raw=JSON.stringify(rows),data=JSON.parse(raw),bytes=new TextEncoder().encode(raw).byteLength;
       if(building.bytes+bytes>maxBytes)throw Error('Katalog melampaui batas penyimpanan 150 MiB');
       const generation=building.generation;
       await new Promise((resolve,reject)=>{
         const tx=db.transaction('rows','readwrite'),store=tx.objectStore('rows');
         for(const row of data)store.put({generation,model,id:row.id,barcode:typeof row.barcode==='string'?row.barcode:'',data:row});
-        tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error);
+        tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(txError(tx));
       });
       building.bytes+=bytes;building.counts[model]=(building.counts[model]||0)+rows.length;
     }
@@ -125,7 +125,7 @@
         const tx=db.transaction('rows','readonly'),found=[];
         const request=tx.objectStore('rows').index('generation').openKeyCursor(null,'nextunique');
         request.onsuccess=()=>{const cursor=request.result;if(cursor){found.push(cursor.key);cursor.continue();}};
-        tx.oncomplete=()=>resolve(found);tx.onerror=tx.onabort=()=>reject(tx.error);
+        tx.oncomplete=()=>resolve(found);tx.onerror=tx.onabort=()=>reject(txError(tx));
       });
       for(const generation of stored){
         if(generations.has(generation))continue;
@@ -136,7 +136,7 @@
       await new Promise((resolve,reject)=>{
         const tx=db.transaction('manifests','readwrite');
         for(const row of manifests)if(!live.some(item=>item.key===row.key))tx.objectStore('manifests').delete(row.key);
-        tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error);
+        tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(txError(tx));
       });
     }
 
