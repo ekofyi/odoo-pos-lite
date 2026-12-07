@@ -7,10 +7,10 @@
   if (!/(?:^|\/)pos\/(?:ui|web)\/?$/.test(location.pathname) || globalThis.__POS_LITE__) return;
   let schema = globalThis.__POS_LITE_SCHEMA__;
   const loyaltySchema = globalThis.__POS_LITE_LOYALTY_SCHEMA__;
-  const state = globalThis.__POS_LITE__ = {version:'0.5.6',stage:'installing',requests:[],productLimit:200,pageSize:60};
+  const state = globalThis.__POS_LITE__ = {version:'0.5.7',stage:'installing',requests:[],productLimit:200,pageSize:60};
   const bootstrapModels = ['pos.session','pos.config','pos.order','pos.order.line','pos.pack.operation.lot','pos.payment','pos.payment.method','pos.printer','pos.bill','res.company','account.tax','account.tax.group','res.users','hr.employee','decimal.precision','uom.uom','uom.category','res.country','res.country.state','res.lang','stock.picking.type','res.currency','pos.note','ir.ui.view','ir.module.module','account.cash.rounding','account.fiscal.position','account.fiscal.position.tax'];
   const referenceModels = ['pos.category','product.category'];
-  const MAX_REFS = 5000, MAX_OPERATION_RECORDS = 1500;
+  const MAX_REFS = 5000, MAX_OPERATION_RECORDS = 1500, MAX_FINALIZED_ORDERS = 5;
   const patched = new Set();
   let service, store, rpcContext={}, catalogCategoryIds, catalogCache;
   let currentContext=()=>rpcContext, database;
@@ -334,7 +334,64 @@
       product[inverse]=[];product.getCacheMap(inverse).clear();
     }
   }
+  function pruneFinalizedOrders() {
+    if(!service?.models?.['pos.order']||!store)return;
+    if(store.mainScreen?.component?.name==='TicketScreen')return;
+    const orderModel=service.models['pos.order'];
+    const orders=orderModel.getAll();
+    const finalized=orders.filter(order=>order?.finalized&&typeof order.id==='number'&&order.id>0);
+    if(finalized.length<=MAX_FINALIZED_ORDERS)return;
+    const protectedOrderIds=new Set();
+    for(const order of orders){
+      if(order?.finalized)continue;
+      if(order?.originalSplittedOrder?.id)protectedOrderIds.add(order.originalSplittedOrder.id);
+      for(const line of order?.lines||[]){
+        const refOrderId=line?.refunded_orderline_id?.order_id?.id;
+        if(refOrderId)protectedOrderIds.add(refOrderId);
+      }
+    }
+    finalized.sort((a,b)=>b.id-a.id);
+    const lineModel=service.models['pos.order.line'];
+    const paymentModel=service.models['pos.payment'];
+    const lotModel=service.models['pos.pack.operation.lot'];
+    const customAttrModel=service.models['product.attribute.custom.value'];
+    let evicted=0;
+    for(const order of finalized.slice(MAX_FINALIZED_ORDERS)){
+      if(order.uuid&&order.uuid===store.selectedOrderUuid)continue;
+      if(protectedOrderIds.has(order.id))continue;
+      const screenName=order.get_screen_data?.()?.name||'';
+      if(screenName==='ReceiptScreen'||screenName==='TipScreen')continue;
+      if(store.pendingOrder?.create?.has(order.id)||store.pendingOrder?.write?.has(order.id)||store.pendingOrder?.delete?.has(order.id))continue;
+      if(store.syncingOrders?.has(order.id))continue;
+      if(order.uiState?.lineToRefund&&Object.keys(order.uiState.lineToRefund).length>0)continue;
+      if(order.payment_ids?.some(p=>typeof p?.is_done==='function'&&!p.is_done()))continue;
+      for(const line of [...(order.lines||[])]){
+        for(const lot of [...(line.pack_lot_ids||[])]){
+          lotModel?.delete(lot,{silent:true});if(lot.baseData)delete lot.baseData[lot.id];
+        }
+        for(const attr of [...(line.custom_attribute_value_ids||[])]){
+          const refs=attr['<-pos.order.line.custom_attribute_value_ids'];
+          if(!refs||refs.length<=1){customAttrModel?.delete(attr,{silent:true});if(attr.baseData)delete attr.baseData[attr.id];}
+        }
+        if(line.uuid){
+          if(store.couponByLineUuidCache)delete store.couponByLineUuidCache[line.uuid];
+          if(store.rewardProductByLineUuidCache)delete store.rewardProductByLineUuidCache[line.uuid];
+        }
+        lineModel?.delete(line,{silent:true});if(line.baseData)delete line.baseData[line.id];
+      }
+      for(const payment of [...(order.payment_ids||[])]){
+        paymentModel?.delete(payment,{silent:true});if(payment.baseData)delete payment.baseData[payment.id];
+      }
+      orderModel.delete(order,{silent:true});if(order.baseData)delete order.baseData[order.id];
+      evicted++;
+    }
+    if(evicted){
+      if(store.ticketScreenState?.offsetByDomain)for(const k of Object.keys(store.ticketScreenState.offsetByDomain))delete store.ticketScreenState.offsetByDomain[k];
+      state.prunedOrders=(state.prunedOrders||0)+evicted;
+    }
+  }
   function prune() {
+    pruneFinalizedOrders();
     if(!service?.models?.['product.product'])return;
     const products=service.models['product.product'];const all=products.getAll();
     // Reserved loyalty products must not consume the ordinary catalog cache.
@@ -356,6 +413,7 @@
       }
     }
     const evicted=all.filter(product=>!protectedIds.has(product.id)).slice(0,Math.max(0,all.length-cacheLimit));
+    if(!evicted.length)return;
     if(service.models['loyalty.reward'])detachRewardProducts(evicted,service.models['loyalty.reward'].getAll(),products.modelFields);
     const evictedIds=new Set(evicted.map(product=>product.id));
     for(const id of evictedIds)hydratedGen.delete(id);
@@ -501,6 +559,14 @@
       const proto=exports.PosStore.prototype;
       const original=proto.processServerData;
       proto.processServerData=async function(...args){store=this;await original.apply(this,args);state.stage='ready';state.productsInMemory=this.models['product.product'].getAll().length;};
+      if(proto.add_new_order){
+        const originalAddOrder=proto.add_new_order;
+        proto.add_new_order=function(...args){const order=originalAddOrder.apply(this,args);prune();return order;};
+      }
+      if(proto.selectNextOrder){
+        const originalSelectNext=proto.selectNextOrder;
+        proto.selectNextOrder=function(...args){const res=originalSelectNext.apply(this,args);prune();return res;};
+      }
       const originalAdd=proto.addLineToOrder;
       proto.addLineToOrder=async function(vals,...args){
         let product=typeof vals.product_id==='number'?this.models['product.product'].get(vals.product_id):vals.product_id;
@@ -518,15 +584,54 @@
         return originalAdd.call(this,vals,...args);
       };
       const computePrices=proto.computeProductPricelistCache;
-      proto.computeProductPricelistCache=function(){
-        const products=this.models['product.product'].getAll();
-        // Native Odoo merges new rules into this cache. Rebuild it so removed,
-        // expired and reordered rules cannot continue determining the price.
+      let suppressPriceCache=false;
+      const appliedOrder=row=>row.applied_on||(row.product_id?'0_product_variant':row.product_tmpl_id?'1_product':row.categ_id?'2_product_category':'3_global');
+      const sortRules=rules=>rules.sort((a,b)=>String(appliedOrder(a.raw)).localeCompare(String(appliedOrder(b.raw)))||(b.raw.min_quantity||0)-(a.raw.min_quantity||0)||(b.raw.categ_id||0)-(a.raw.categ_id||0)||b.id-a.id);
+      const rebuildPrices=(pos,targetProducts)=>{
+        const productModel=pos.models['product.product'],getAllProducts=productModel.getAll;
+        const products=targetProducts??getAllProducts.call(productModel);
+        if(!products.length)return;
+        // Native Odoo merges new rules into this cache. Rebuild affected products
+        // so removed, expired and reordered rules cannot continue determining the price.
         for(const product of products)product.cachedPricelistRules={};
-        const model=this.models['product.pricelist.item'],getAll=model.getAll;
-        const applied=row=>row.applied_on||(row.product_id?'0_product_variant':row.product_tmpl_id?'1_product':row.categ_id?'2_product_category':'3_global');
-        model.getAll=function(){return getAll.call(this).sort((a,b)=>String(applied(a.raw)).localeCompare(String(applied(b.raw)))||(b.raw.min_quantity||0)-(a.raw.min_quantity||0)||(b.raw.categ_id||0)-(a.raw.categ_id||0)||b.id-a.id);};
-        try{return computePrices.call(this);}finally{model.getAll=getAll;}
+        const ruleModel=pos.models['product.pricelist.item'],getAllRules=ruleModel.getAll;
+        let filteredRules;
+        if(targetProducts){
+          const pids=new Set(products.map(p=>p.id));
+          const tmpls=new Set(products.map(p=>p.raw?.product_tmpl_id));
+          filteredRules=sortRules(getAllRules.call(ruleModel).filter(r=>{
+            const raw=r.raw||{};
+            if(raw.product_id&&!pids.has(raw.product_id))return false;
+            if(raw.product_tmpl_id&&!tmpls.has(raw.product_tmpl_id))return false;
+            return true;
+          }));
+        }else{
+          filteredRules=sortRules(getAllRules.call(ruleModel));
+        }
+        productModel.getAll=()=>products;
+        ruleModel.getAll=()=>filteredRules;
+        try{return computePrices.call(pos);}finally{productModel.getAll=getAllProducts;ruleModel.getAll=getAllRules;}
+      };
+      proto.computeProductPricelistCache=function(data){
+        if(suppressPriceCache)return;
+        if(data?.model==='product.product'&&Array.isArray(data.ids)){
+          const targets=data.ids.map(id=>this.models['product.product'].get(id)).filter(Boolean);
+          if(targets.length)return rebuildPrices(this,targets);
+          return;
+        }
+        if(data?.model==='product.pricelist.item'&&Array.isArray(data.ids)){
+          const changed=data.ids.map(id=>this.models['product.pricelist.item'].get(id)).filter(Boolean);
+          if(!changed.length)return;
+          const broad=changed.some(r=>!r.raw?.product_id&&!r.raw?.product_tmpl_id);
+          if(!broad){
+            const pids=new Set(changed.map(r=>r.raw.product_id).filter(Boolean));
+            const tmpls=new Set(changed.map(r=>r.raw.product_tmpl_id).filter(Boolean));
+            const targets=this.models['product.product'].getAll().filter(p=>pids.has(p.id)||tmpls.has(p.raw?.product_tmpl_id));
+            if(targets.length)return rebuildPrices(this,targets);
+            return;
+          }
+        }
+        return rebuildPrices(this,null);
       };
       const priceLoads=new Map();
       proto._loadMissingPricelistItems=async function(products){
@@ -547,16 +652,36 @@
         const time=cached?.time??Date.now();
         if(!cached)await catalogCache?.put(cacheKey,{data:dependencies,time});
         // Refresh replaces the relevant rule set, including deleted rules.
-        const nextIds=new Set((dependencies['product.pricelist.item']||[]).map(rule=>rule.id));
+        const nextRules=dependencies['product.pricelist.item']||[];
+        const nextIds=new Set(nextRules.map(rule=>rule.id));
         const productIds=new Set(raw.map(product=>product.id)),templates=new Set(raw.map(product=>product.product_tmpl_id));
+        let broadChange=false;
+        const beforeBroad=new Map();
         for(const rule of this.models['product.pricelist.item'].getAll()){
           const row=rule.raw;
-          if(ids.includes(row.pricelist_id)&&(!row.product_id||productIds.has(row.product_id))&&(!row.product_tmpl_id||templates.has(row.product_tmpl_id))&&!nextIds.has(row.id)){
-            const id=rule.id;this.models['product.pricelist.item'].delete(rule,{silent:true});delete rule.baseData[id];
+          const isBroad=!row.product_id&&!row.product_tmpl_id;
+          if(ids.includes(row.pricelist_id)&&(!row.product_id||productIds.has(row.product_id))&&(!row.product_tmpl_id||templates.has(row.product_tmpl_id))){
+            if(!nextIds.has(row.id)){
+              if(isBroad)broadChange=true;
+              const id=rule.id;this.models['product.pricelist.item'].delete(rule,{silent:true});delete rule.baseData[id];
+            }else if(isBroad){
+              beforeBroad.set(row.id,canonical(row));
+            }
           }
         }
-        this.models.loadData(dependencies);this.computeProductPricelistCache();
-        markPrices(valid,ids,dependencies['product.pricelist.item'],time);
+        if(!broadChange){
+          for(const row of nextRules){
+            if(!row.product_id&&!row.product_tmpl_id){
+              const prev=beforeBroad.get(row.id);
+              if(prev===undefined||prev!==canonical(row)){broadChange=true;break;}
+            }
+          }
+        }
+        suppressPriceCache=true;
+        try{this.models.loadData(dependencies);}finally{suppressPriceCache=false;}
+        if(broadChange)rebuildPrices(this,null);
+        else rebuildPrices(this,this.models['product.product'].getAll().filter(p=>productIds.has(p.id)||templates.has(p.raw?.product_tmpl_id)));
+        markPrices(valid,ids,nextRules,time);
         })();
         priceLoads.set(key,pending);
         try{return await pending;}finally{priceLoads.delete(key);}

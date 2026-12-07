@@ -53,36 +53,93 @@
         tx.oncomplete=()=>resolve(result);tx.onerror=tx.onabort=()=>reject(txError(tx));
       });
     }
+    function idBounds(domain){
+      if(!Array.isArray(domain))return {min:null,minOpen:false,max:null,maxOpen:false,empty:false};
+      let min=null,minOpen=false,max=null,maxOpen=false,empty=false,i=0;
+      const isInt=v=>Number.isSafeInteger(v);
+      const skip=()=>{if(i>=domain.length)return;const t=domain[i++];if(t==='!')skip();else if(t==='&'||t==='|'){skip();skip();}};
+      const tightenMin=(val,open)=>{if(min===null||val>min||(val===min&&open&&!minOpen)){min=val;minOpen=open;}};
+      const tightenMax=(val,open)=>{if(max===null||val<max||(val===max&&open&&!maxOpen)){max=val;maxOpen=open;}};
+      const visitTop=()=>{
+        if(i>=domain.length)return;
+        const t=domain[i++];
+        if(t==='&'){visitTop();visitTop();return;}
+        if(t==='|'){skip();skip();return;}
+        if(t==='!'){skip();return;}
+        if(!Array.isArray(t)||t.length!==3||t[0]!=='id')return;
+        const [,op,val]=t;
+        if(isInt(val)){
+          if(op==='>')tightenMin(val,true);
+          else if(op==='>=')tightenMin(val,false);
+          else if(op==='<')tightenMax(val,true);
+          else if(op==='<=')tightenMax(val,false);
+          else if(op==='='){tightenMin(val,false);tightenMax(val,false);}
+        }else if(op==='in'&&Array.isArray(val)){
+          if(!val.length){empty=true;return;}
+          if(val.every(isInt)){
+            let lo=val[0],hi=val[0];
+            for(const v of val){if(v<lo)lo=v;if(v>hi)hi=v;}
+            tightenMin(lo,false);tightenMax(hi,false);
+          }
+        }
+      };
+      while(i<domain.length&&!empty)visitTop();
+      if(!empty&&min!==null&&max!==null&&(min>max||(min===max&&(minOpen||maxOpen))))empty=true;
+      return {min,minOpen,max,maxOpen,empty};
+    }
     async function scan(model,domain,{offset=0,limit=60,order='id asc',count=false,collect=0,generation}={}){
       generation??=manifest?.generation;
-      if(!generation)return count?(collect?{total:0,rows:[]}:0):[];
+      const {min,minOpen,max,maxOpen,empty}=idBounds(domain);
+      if(!generation||empty||(!count&&limit<=0))return count?(collect?{total:0,rows:[]}:0):[];
       const matches=prepare?prepare(domain):row=>match(row,domain);
       return new Promise((resolve,reject)=>{
         // One read transaction pins the generation until the entire query ends.
         const tx=db.transaction('rows','readonly'),store=tx.objectStore('rows');
         const result=[];let total=0,after,failed;
         const descending=order==='id desc';
-        const consume=rows=>{
-          try{
-            for(const row of rows){
-              if(matches(row.data)){
-                if((!count&&total>=offset)||(count&&result.length<collect))result.push(row.data);
+        const initLower=min===null?[generation,model]:[generation,model,min];
+        const initLowerOpen=min===null?false:minOpen;
+        const initUpper=max===null?[generation,model,[]]:[generation,model,max];
+        const initUpperOpen=max===null?false:maxOpen;
+        if(descending){
+          const request=store.openCursor(IDBKeyRange.bound(initLower,initUpper,initLowerOpen,initUpperOpen),'prev');
+          request.onsuccess=()=>{
+            try{
+              const cursor=request.result;
+              if(!cursor)return;
+              const row=cursor.value.data;
+              if(matches(row)){
+                if((!count&&total>=offset)||(count&&result.length<collect))result.push(row);
                 total++;
                 if(!count&&result.length>=limit)return;
               }
-            }
-            if(rows.length===200){after=rows.at(-1).id;next();}
-          }catch(error){failed=error;tx.abort();}
-        };
-        const next=()=>{
-          const lower=[generation,model],upper=[generation,model,[]];
-          const bounds=IDBKeyRange.bound(descending?lower:(after===undefined?lower:[generation,model,after]),descending?(after===undefined?upper:[generation,model,after]):upper,!descending&&after!==undefined,descending&&after!==undefined);
-          if(descending){
-            const batch=[],request=store.openCursor(bounds,'prev');
-            request.onsuccess=()=>{const cursor=request.result;if(cursor){batch.push(cursor.value);if(batch.length<200){cursor.continue();return;}}consume(batch);};
-          }else{const request=store.getAll(bounds,200);request.onsuccess=()=>consume(request.result);}
-        };
-        next();
+              cursor.continue();
+            }catch(error){failed=error;tx.abort();}
+          };
+        }else{
+          const consume=rows=>{
+            try{
+              for(const row of rows){
+                if(matches(row.data)){
+                  if((!count&&total>=offset)||(count&&result.length<collect))result.push(row.data);
+                  total++;
+                  if(!count&&result.length>=limit)return;
+                }
+              }
+              if(rows.length===200){
+                after=rows.at(-1).id;
+                if(max===null||after<max)next();
+              }
+            }catch(error){failed=error;tx.abort();}
+          };
+          const next=()=>{
+            const lo=after===undefined?initLower:[generation,model,after];
+            const loOpen=after===undefined?initLowerOpen:true;
+            const request=store.getAll(IDBKeyRange.bound(lo,initUpper,loOpen,initUpperOpen),200);
+            request.onsuccess=()=>consume(request.result);
+          };
+          next();
+        }
         tx.oncomplete=()=>resolve(count?(collect?{total,rows:result}:total):result);
         tx.onerror=tx.onabort=()=>reject(failed||tx.error||Error('Query katalog gagal'));
       });
