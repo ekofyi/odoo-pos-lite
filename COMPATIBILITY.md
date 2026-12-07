@@ -1,4 +1,4 @@
-# Kompatibilitas Odoo POS Lite 0.5.5
+# Kompatibilitas Odoo POS Lite 0.5.6
 
 Ekstensi menggunakan adapter untuk Odoo 18 dengan kontrak model yang dikenali, termasuk modul standar `pos_loyalty`. Hostname dan ID register tidak di-hardcode. Dukungan lintas domain tidak menjamin dukungan semua versi Odoo atau modul kustom.
 
@@ -23,7 +23,7 @@ Fixture lokal telah memeriksa pagination, pembatasan pembacaan, stale request, b
 
 UI pagination diperiksa pada panel 320–1.200 px, termasuk perpindahan halaman satu, dua, dan tiga digit: tombol sebelumnya/berikutnya tetap satu baris, tinggi toolbar stabil pada setiap lebar, dan tidak ada overflow horizontal. Panel sempit memakai indikator halaman ringkas dan form lompat halaman.
 
-Hasil fixture bukan validasi end-to-end untuk seluruh instalasi Odoo. Perubahan katalog 0.5.5 diverifikasi dengan fixture IndexedDB dan Chromium lokal; tidak ada klaim pengujian ulang transaksi operasional.
+Hasil fixture bukan validasi end-to-end untuk seluruh instalasi Odoo. Perubahan katalog 0.5.6 diverifikasi dengan fixture IndexedDB dan Chromium lokal; tidak ada klaim pengujian ulang transaksi operasional.
 
 ## Batas dukungan
 
