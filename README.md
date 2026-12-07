@@ -5,7 +5,7 @@ Ekstensi Chrome untuk memuat katalog Odoo POS secara bertahap, sehingga browser 
 ## Fitur
 
 - **Pemuatan bertahap:** 60 produk per halaman, dengan cache produk terbatas.
-- **Pencarian dan kategori:** memakai katalog lokal setelah sinkronisasi lengkap, dengan fallback server.
+- **Pencarian, kategori, dan barcode:** memakai katalog lokal setelah sinkronisasi lengkap, dengan lookup ID/barcode terindeks dan fallback server.
 - **Pagination responsif:** tombol Berikutnya yang jelas, tinggi navigasi stabil hingga halaman tiga digit, nomor halaman pada panel lebar, dan indikator ringkas pada panel sempit. Lompat halaman tetap tersedia.
 - **Toggle ON/OFF:** aktif secara default dan menyimpan pilihan setelah Chrome ditutup.
 - **Katalog lokal:** seluruh produk register dan aturan harga disimpan bertahap di IndexedDB. Pagination, pencarian, dan scan memakai disk setelah status **Katalog lokal siap**; produk di memori tetap dibatasi.
@@ -14,7 +14,7 @@ Ekstensi Chrome untuk memuat katalog Odoo POS secara bertahap, sehingga browser 
 
 ## Pemasangan
 
-1. Unduh ZIP ekstensi dari [Releases](https://github.com/ekofyi/odoo-pos-lite/releases), lalu ekstrak.
+1. Unduh **[odoo-pos-lite-v0.5.5.zip](https://github.com/ekofyi/odoo-pos-lite/releases/download/v0.5.5/odoo-pos-lite-v0.5.5.zip)** dari GitHub Release, lalu ekstrak.
 2. Buka `chrome://extensions` di Chrome.
 3. Aktifkan **Developer mode / Mode pengembang**.
 4. Klik **Load unpacked / Muat yang belum dipaketkan**.
@@ -39,14 +39,20 @@ Klik ikon ekstensi untuk mengatur **Mode ringan**. Perubahan ON/OFF berlaku sete
 
 Untuk memperbarui, ganti file ekstensi dengan versi terbaru, klik **Reload** pada kartu ekstensi di `chrome://extensions`, lalu muat ulang halaman POS.
 
+## Performa katalog
+
+Versi 0.5.5 membaca produk yang sudah diketahui berdasarkan ID langsung dari indeks IndexedDB, sehingga proses hidrasi produk dan barcode tidak perlu memindai seluruh katalog. Pencarian awal menggabungkan penghitungan hasil dan pengambilan halaman pertama dalam satu pembacaan lokal. Jika snapshot, field, konteks, atau storage lokal tidak sesuai, adapter kembali ke server.
+
+Pencarian dan count lokal tetap memeriksa record yang cocok di disk untuk filter yang didukung. Waktu aktual bergantung pada ukuran katalog, perangkat, dan browser.
+
 ## Kompatibilitas
 
-Versi **0.5.3 masih preview** dan menggunakan adapter Odoo 18, termasuk kontrak modul standar `pos_loyalty` yang dikenali adapter. Deteksi lintas domain tidak menjamin dukungan untuk semua versi Odoo atau modul kustom.
+Versi **0.5.5 masih preview** dan menggunakan adapter Odoo 18, termasuk kontrak modul standar `pos_loyalty` yang dikenali adapter. Deteksi lintas domain tidak menjamin dukungan untuk semua versi Odoo atau modul kustom.
 
 - Katalog lokal lengkap tersedia setelah sinkronisasi berhasil; ini belum menyediakan seluruh alur POS offline.
 - Varian produk, pajak formula, perusahaan berinduk, dan konversi mata uang belum didukung.
 - Combo, refund, perangkat kasir, dan seluruh kombinasi harga/pajak belum divalidasi menyeluruh.
-- Hitungan halaman mengikuti filter dan snapshot katalog yang tersedia. Pencarian/hitungan lokal tetap memindai disk; pada dataset besar dapat lebih lambat.
+- Hitungan halaman mengikuti filter dan snapshot katalog yang tersedia. Pencarian/count lokal tetap memindai record di disk; pada dataset besar dapat lebih lambat.
 - Data order aktif dan referensi tertentu masih mengikuti loader server. Penyimpanan dibatasi 150 MiB per generasi, maksimal tiga scope lengkap terbaru per origin, ditambah snapshot yang masih dipakai tab terbuka. Penggunaan pada jutaan produk belum dibuktikan.
 - Produk hadiah/diskon/trigger loyalty dipertahankan dalam memori; produk tersebut mendapat ruang di luar target cache katalog 200 produk. Kartu loyalty dibaca sesuai kebutuhan, bukan seluruh kartu saat startup.
 

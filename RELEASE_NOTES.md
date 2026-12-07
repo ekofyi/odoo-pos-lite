@@ -1,17 +1,20 @@
-# Odoo POS Lite v0.5.3 — Preview
+# Odoo POS Lite v0.5.5
 
-Pagination now keeps a stable navigation row when moving between one-, two-, and three-digit page numbers. The Next button has a visible text label and a solid accent color. Container queries adapt the toolbar to the product pane width; narrow panes show a compact page indicator with direct page entry.
+Versi ini mempercepat penggunaan katalog lokal pada POS dengan banyak produk.
 
-Public documentation and the release package contain generic Odoo guidance. Local analysis tools, investigation notes, and older ZIP packages are excluded from the current repository tree.
+## Perubahan
 
-The existing catalog behavior remains: 60 initial products, bounded Odoo product models, batched IndexedDB storage, and one catalog synchronization per POS opening/reload. Reload POS to receive server updates or retry a failed synchronization.
+- Produk yang sudah diketahui berdasarkan ID dibaca langsung dari indeks IndexedDB, tanpa scan katalog berurutan.
+- Count dan halaman pertama pencarian lokal digabung dalam satu pembacaan.
+- Fallback ke server tetap digunakan saat snapshot, field, konteks, atau storage lokal tidak dapat dipakai.
+- Alur harga, loyalty, sinkronisasi transaksi, dan penanganan error native Odoo tetap dipertahankan.
 
-## Installation
+## Pemasangan
 
-Extract **odoo-pos-lite-v0.5.3.zip**, then select its **extension** folder using **Load unpacked** at `chrome://extensions`. For an existing installation, replace the files, reload the extension, and reload POS when the current order is safe to reload.
+Unduh [odoo-pos-lite-v0.5.5.zip](https://github.com/ekofyi/odoo-pos-lite/releases/download/v0.5.5/odoo-pos-lite-v0.5.5.zip), ekstrak, lalu pilih folder **extension** menggunakan **Load unpacked** di `chrome://extensions`. Untuk instalasi yang sudah ada, ganti file ekstensi, klik **Reload**, lalu muat ulang POS ketika aman.
 
-## Validation and support
+## Validasi dan batas dukungan
 
-Local checks passed for pagination behavior, catalog flow, Chrome MV3 registration, and responsive toolbar geometry at pane widths from 320 to 1,200 px. Navigation stayed on one row and toolbar height stayed stable across page digit changes. This is fixture validation, not a fresh end-to-end transaction test.
+Uji lokal mencakup IndexedDB nyata, pencarian/filter, barcode sampai hidrasi produk, harga native, pagination, loyalty, fallback storage/server, prioritas RPC transaksi, UI MV3, dan layout responsif. Validasi ini memakai fixture lokal; pembayaran, scanner fisik, dan transaksi end-to-end pada POS live belum diuji.
 
-The adapter targets recognized Odoo 18 contracts, including standard loyalty metadata. Arbitrary Odoo versions and custom modules are not automatically supported. Formula taxes, configurable variants, parent-company configurations, currency conversion, full offline operation, and million-record datasets remain outside validated support. See **COMPATIBILITY.md** for details.
+Adapter menargetkan kontrak Odoo 18 yang dikenali, termasuk metadata loyalty standar. Versi Odoo atau modul kustom lain tidak otomatis didukung. Varian configurable, pajak formula, konfigurasi parent-company, konversi mata uang, operasi offline penuh, dan dataset jutaan produk tetap di luar dukungan tervalidasi.
